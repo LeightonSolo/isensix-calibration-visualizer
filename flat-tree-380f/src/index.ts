@@ -1806,6 +1806,42 @@ export default {
       const requestBody = request.method === 'POST'
         ? await request.clone().json() as Record<string, any>
         : {};
+      if (request.method === 'GET' && url.searchParams.get('summary') === '1') {
+        const parseIds = (name: string) => url.searchParams.get(name)?.split(',')
+          .map(value => Number(value.trim()))
+          .filter(value => Number.isInteger(value) && value > 0) || [];
+        const jobInfoIds = [...new Set(parseIds('job_info_ids'))];
+        const eventIds = [...new Set(parseIds('event_ids'))];
+        const summaryRows: Record<string, unknown>[] = [];
+
+        if (jobInfoIds.length) {
+          const placeholders = jobInfoIds.map(() => '?').join(', ');
+          const { results } = await env.DB.prepare(`
+            SELECT 'job' AS scope_type, job_info_id AS scope_id, kind,
+              COUNT(*) AS total_count,
+              SUM(CASE WHEN status = 'booked' THEN 1 ELSE 0 END) AS booked_count
+            FROM travel_items
+            WHERE job_info_id IN (${placeholders})
+            GROUP BY job_info_id, kind
+          `).bind(...jobInfoIds).all();
+          summaryRows.push(...results as Record<string, unknown>[]);
+        }
+        if (eventIds.length) {
+          const placeholders = eventIds.map(() => '?').join(', ');
+          const { results } = await env.DB.prepare(`
+            SELECT 'event' AS scope_type, item.event_id AS scope_id, item.kind,
+              COUNT(*) AS total_count,
+              SUM(CASE WHEN item.status = 'booked' THEN 1 ELSE 0 END) AS booked_count
+            FROM calendar_event_travel_items item
+            JOIN calendar_events event ON event.id = item.event_id
+            WHERE item.event_id IN (${placeholders})
+              AND lower(trim(event.event_type)) NOT IN ('pto', 'holiday', 'office')
+            GROUP BY item.event_id, item.kind
+          `).bind(...eventIds).all();
+          summaryRows.push(...results as Record<string, unknown>[]);
+        }
+        return json(summaryRows);
+      }
       const jobInfoId = Number(url.searchParams.get('job_info_id') || requestBody.job_info_id || 0);
       const eventId = Number(url.searchParams.get('event_id') || requestBody.event_id || 0);
       const hasJobInfoId = Number.isInteger(jobInfoId) && jobInfoId > 0;
