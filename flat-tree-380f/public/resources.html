@@ -79,6 +79,14 @@
         modalImage.src = thumbnail.src;
         modalImage.alt = thumbnail.alt || 'Expanded resource image';
         imageModal.style.display = 'flex';
+      } else if (event.target.closest('.copy-canned-message')) {
+        const copyButton = event.target.closest('.copy-canned-message');
+        const message = copyButton.dataset.copyMessage;
+        navigator.clipboard.writeText(message).then(() => {
+          const originalLabel = copyButton.textContent;
+          copyButton.textContent = 'Copied';
+          setTimeout(() => { copyButton.textContent = originalLabel; }, 1500);
+        });
       } else if (event.target === imageModal || event.target.closest('.close-modal')) {
         closeImageModal();
       }

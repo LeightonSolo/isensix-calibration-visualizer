@@ -146,6 +146,63 @@ html, body {
     grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)) !important;
 }
 
+.canned-messages {
+    margin-top: 32px;
+}
+
+.canned-messages h3 {
+    border-bottom: 1px solid #2a2a38;
+    padding-bottom: 8px;
+    margin-bottom: 12px;
+}
+
+.canned-messages-intro {
+    margin: 0 0 16px;
+    color: var(--text-secondary);
+}
+
+.canned-messages-list {
+    display: grid;
+    gap: 8px;
+}
+
+.canned-message-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 12px 14px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--bg-row-alt);
+}
+
+.canned-message-proper {
+    border-left: 4px solid #5a9e2f;
+    background: rgba(90, 158, 47, 0.1);
+}
+
+.canned-message-replaced {
+    border-left: 4px solid #c49a00;
+    background: rgba(196, 154, 0, 0.11);
+}
+
+.canned-message-failed {
+    border-left: 4px solid #c94a4a;
+    background: rgba(201, 74, 74, 0.1);
+}
+
+.copy-canned-message {
+    flex: 0 0 auto;
+}
+
+@media (max-width: 600px) {
+    .canned-message-row {
+        align-items: flex-start;
+        flex-direction: column;
+    }
+}
+
 
 button.active {
   background: var(--accent-blue);
