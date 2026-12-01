@@ -90,7 +90,14 @@ const S = {
     fontSize: 12, padding: '5px 8px', cursor: 'pointer',
     fontFamily: 'Inter, system-ui, sans-serif',
   }),
-  footer: { display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 4 },
+  footer: {
+    display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 4,
+    position: 'sticky', bottom: 0, zIndex: 2,
+    flexShrink: 0,
+    padding: '10px 0 0',
+    background: 'var(--cal-panel)',
+    boxShadow: '0 -8px 12px -10px rgba(0, 0, 0, 0.7)',
+  },
   btn: {
     background: 'var(--cal-input)', border: '0.5px solid var(--cal-border)',
     borderRadius: 4, color: 'var(--cal-text)',
@@ -101,7 +108,7 @@ const S = {
     background: 'var(--cal-accent)', border: '0.5px solid var(--cal-accent)',
     borderRadius: 4, color: '#fff',
     fontFamily: 'Inter, system-ui, sans-serif',
-    fontSize: 12, padding: '6px 14px', cursor: 'pointer',
+    fontSize: 12, padding: '6px 14px', minWidth: 110, cursor: 'pointer',
   },
   btnDanger: {
     background: 'var(--cal-danger-bg)', border: '0.5px solid var(--cal-danger-border)',
