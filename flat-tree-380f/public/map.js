@@ -234,7 +234,7 @@
       ? locationIds[0]
       : null;
     const groupAdjust = canBulkMoveRows(group.rows, coordinate)
-      ? `<button type="button" class="map-pin-adjust" data-map-adjust-group="true">Move all ${group.rows.length} APs for this job</button>`
+      ? `<button type="button" class="map-pin-adjust" data-map-adjust-group="true">Move all ${group.rows.length} APs from this location</button>`
       : '';
     const groupLocationAction = `<button type="button" class="map-location-edit" data-map-location-group="true">${sharedLocationId ? 'Edit location details' : 'Create location details'}</button>`;
     const sharedLocationDetails = sharedLocationId ? locationDetailsHtml(group.rows[0]) : '';
@@ -564,7 +564,7 @@
     const pageEnd = Math.min(sensorRows.length, (currentPage + 1) * JOB_POPUP_PAGE_SIZE);
     const pageControls = pageCount > 1 ? `<div class="map-job-pagination"><button type="button" data-map-page="${currentPage - 1}" ${currentPage === 0 ? 'disabled' : ''}>Previous</button><span>APs ${pageStart}-${pageEnd} of ${sensorRows.length}</span><button type="button" data-map-page="${currentPage + 1}" ${currentPage >= pageCount - 1 ? 'disabled' : ''}>Next</button></div>` : '';
     const moveAll = canBulkMoveRows(sensorRows, coordinateFn)
-      ? `<button type="button" class="map-pin-adjust" data-map-move-all>Move all ${sensorRows.length} APs for this job</button>`
+      ? `<button type="button" class="map-pin-adjust" data-map-move-all>Move all ${sensorRows.length} APs from this location</button>`
       : '';
     return `<section class="map-job-ap-section"><div class="map-job-ap-heading"><strong>Access points</strong><span>${sensorRows.length} APs at this location</span>${moveAll}</div>${apRows}${pageControls}</section>`;
   }
@@ -1615,7 +1615,7 @@
           ? locationIds[0]
           : null;
         const groupAdjust = canBulkMoveRows(group.rows, coordinate)
-          ? `<button type="button" class="map-pin-adjust" data-map-adjust-group="true">Move all ${group.rows.length} APs for this job</button>`
+          ? `<button type="button" class="map-pin-adjust" data-map-adjust-group="true">Move all ${group.rows.length} APs from this location</button>`
           : '';
         const groupLocationAction = `<button type="button" class="map-location-edit" data-map-location-group="true">${sharedLocationId ? 'Edit location details' : 'Create location details'}</button>`;
         const sharedLocationDetails = sharedLocationId ? locationDetailsHtml(group.rows[0]) : '';
