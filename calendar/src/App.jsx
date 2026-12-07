@@ -9,6 +9,7 @@ import ResourceGrid from './components/ResourceGrid';
 import JobList from './components/JobList';
 import EditorGate from './components/EditorGate';
 import JobInfoPanel from './components/JobInfoPanel';
+import MobileAgenda from './components/MobileAgenda';
 import { requireSiteToken, siteHeaders } from './utils/siteAuth';
 import {
   generateTentativeJobs,
@@ -89,6 +90,7 @@ export default function App() {
   const [theme, setTheme] = useState(
     document.documentElement.dataset.theme === 'light' ? 'light' : 'dark'
   );
+  const [scheduleView, setScheduleView] = useState(() => window.matchMedia('(max-width: 600px)').matches ? 'agenda' : 'grid');
   const [tab,           setTab]           = useState('grid');
   const [jobListFocus,  setJobListFocus]  = useState(0);
   const [viewDate,      setViewDate]      = useState(new Date());
@@ -414,12 +416,12 @@ export default function App() {
       )}
 
       {/* Global navigation */}
-      <nav style={STYLES.navbar} aria-label="Global navigation">
+      <nav className="calendar-navbar" style={STYLES.navbar} aria-label="Global navigation">
         <div style={STYLES.brand}>
           <i className="ti ti-calendar" aria-hidden="true" />
           <span>Isensix Calendar</span>
         </div>
-        <div style={STYLES.globalLinks}>
+        <div className="calendar-global-links" style={STYLES.globalLinks}>
           <a href="../index.html" style={STYLES.navLink()}>
             <i className="ti ti-activity-heartbeat" aria-hidden="true" /> Calibration
           </a>
@@ -443,12 +445,12 @@ export default function App() {
       </nav>
 
       {/* Calendar toolbar */}
-      <div style={STYLES.topbar}>
+      <div className="calendar-toolbar" style={STYLES.topbar}>
 
         <button style={STYLES.tabBtn(tab === 'grid')}  onClick={() => setTab('grid')}>📅 Schedule</button>
         <button style={STYLES.tabBtn(tab === 'list')}  onClick={() => setTab('list')}>📋 Job List</button>
 
-        <div style={{ display: 'flex', gap: 6, marginLeft: 8 }}>
+        <div className="calendar-date-nav" style={{ display: 'flex', gap: 6, marginLeft: 8 }}>
           <button style={STYLES.btn} onClick={() => setViewDate(d => subMonths(d, 1))}>‹ Month</button>
           <button style={STYLES.btn} onClick={() => setViewDate(new Date())}>Today</button>
           <button style={STYLES.btn} onClick={() => setViewDate(d => addMonths(d, 1))}>Month ›</button>
@@ -469,7 +471,7 @@ export default function App() {
           </span>
         ) : null}
 
-        <button type="button" style={STYLES.btn}
+        <button className="calendar-export" type="button" style={STYLES.btn}
           onClick={() => downloadCalendarExport({ events: allEvents, assignments: allAssignments, techEvents })}
           title="Download a spreadsheet-compatible offline copy of the calendar">
           Export Excel
@@ -495,7 +497,7 @@ export default function App() {
           </button>
         )}
 
-        <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center' }}>
+        <div className="calendar-account-controls" style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center' }}>
           <span style={{ fontSize: 12, color: 'var(--cal-success)' }}>Site unlocked</span>
           <button style={STYLES.btn} onClick={handleSiteLock}>Lock site</button>
           {editorToken ? (
@@ -520,11 +522,23 @@ export default function App() {
       </div>
 
       {/* Main content — grid/list + side panel */}
+      <div className="phone-controls">
+        {tab === 'grid' && <div className="phone-view-switch" aria-label="Schedule view"><button type="button" aria-pressed={scheduleView === 'agenda'} onClick={() => setScheduleView('agenda')}>Agenda</button><button type="button" aria-pressed={scheduleView === 'grid'} onClick={() => setScheduleView('grid')}>Grid</button></div>}
+        <details className="phone-menu"><summary>More</summary>
+          <a href="../index.html">Calibration</a><a href="../jobs.html">Jobs</a>
+          <button type="button" onClick={() => downloadCalendarExport({ events: allEvents, assignments: allAssignments, techEvents })}>Export Excel</button>
+          <button type="button" onClick={toggleTheme}>{theme === 'dark' ? 'Light mode' : 'Dark mode'}</button><button type="button" onClick={handleSiteLock}>Lock site</button>
+          {editorToken ? <><span>Editor: {editorName}</span><button type="button" onClick={() => { setGateNameOnly(true); setShowGate(true); }}>Change user</button><button type="button" onClick={handleLock}>Lock editor</button></> : <button type="button" onClick={() => { setGateNameOnly(false); setShowGate(true); }}>Editor login</button>}
+        </details>
+      </div>
       <div className="calendar-main-layout">
 
         {/* Left: calendar or list */}
         <div className="calendar-primary-content">
-          {tab === 'grid' && (
+          {tab === 'grid' && scheduleView === 'agenda' && (
+            <MobileAgenda viewDate={viewDate} events={allEvents} assignments={allAssignments} techEvents={techEvents} onSelect={event => { setHoveredEvent(null); setLockedEvent(event); }} />
+          )}
+          {tab === 'grid' && scheduleView === 'grid' && (
             <ResourceGrid
               viewDate={viewDate}
               events={allEvents}
@@ -573,6 +587,7 @@ export default function App() {
         {/* Right: job info panel — always visible */}
         <JobInfoPanel
           selectedEvent={panelEvent}
+          onClose={() => { setLockedEvent(null); setHoveredEvent(null); }}
           assignments={allAssignments}
           jobInfoOverride={panelJobInfo}
           locked={!!lockedEvent}

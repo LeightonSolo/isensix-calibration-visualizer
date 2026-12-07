@@ -164,6 +164,7 @@ export default function JobInfoPanel({
   requireEditor,
   onJobInfoSaved,
   onTravelSaved,
+  onClose,
 }) {
   const [fetchedJobInfo, setFetchedJobInfo] = useState(null);
   const [loading,  setLoading]  = useState(false);
@@ -325,6 +326,7 @@ export default function JobInfoPanel({
       height: embedded ? 'auto' : '100%', overflow: 'hidden',
       minHeight: 0,
     }}>
+      {!embedded && selectedEvent && <button type="button" className="phone-panel-close" onClick={onClose} aria-label="Close job details">? Schedule</button>}
       {/* Header */}
       <div style={{
         padding: '10px 14px 8px',
