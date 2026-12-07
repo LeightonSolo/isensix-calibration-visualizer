@@ -1749,6 +1749,15 @@
         }
         const payload = await response.json();
         rows = Array.isArray(payload) ? payload : (payload.rows || []);
+        rows.forEach(row => {
+          if (coordinate(row)) return;
+          const estimate = geocodeCache[cacheKey(row.address)];
+          if (coordinate(estimate || {})) {
+            row._mapLatitude = estimate.latitude;
+            row._mapLongitude = estimate.longitude;
+            row._mapFromAddress = true;
+          }
+        });
         renderMarkers();
         const mapped = rows.filter(row => coordinate(row)).length;
         const missing = rows.filter(row => !coordinate(row) && String(row.address || '').trim()).length;
@@ -1773,6 +1782,34 @@
       }
     }
 
+    async function showAssignedAddress(address, count) {
+      if (refreshPromise) await refreshPromise;
+      await refresh();
+      if (!container.isConnected) return;
+      const key = cacheKey(address);
+      const savedMessage = `Assigned the main-site address to ${count} AP${count === 1 ? '' : 's'}`;
+      setStatus(`${savedMessage}. Finding the main site on the map…`);
+      try {
+        const estimate = await geocode(address);
+        const point = coordinate(estimate || {});
+        if (!point) throw new Error('Invalid map point');
+        if (refreshPromise) await refreshPromise;
+        if (!container.isConnected) return;
+        rows.forEach(row => {
+          if (cacheKey(row.address) !== key || coordinate(row)) return;
+          row._mapLatitude = estimate.latitude;
+          row._mapLongitude = estimate.longitude;
+          row._mapFromAddress = true;
+        });
+        renderMarkers(true);
+        map.setView(point, 16, { animate: false });
+        if (geocodeButton) geocodeButton.hidden = !rows.some(row => !coordinate(row) && String(row.address || '').trim());
+        setStatus(`${savedMessage}. Main-site pin is an address estimate.`);
+      } catch (_) {
+        setStatus(`${savedMessage}. Use Map saved addresses to retry the map lookup.`);
+      }
+    }
+
     async function geocodeMissing() {
       const targets = rows.filter(row => !coordinate(row) && String(row.address || '').trim());
       if (!targets.length) return;
@@ -1784,7 +1821,7 @@
         try {
           const result = await geocode(address);
           if (result) {
-            rows.filter(row => cacheKey(row.address) === key).forEach(row => {
+            rows.filter(row => !coordinate(row) && cacheKey(row.address) === key).forEach(row => {
               row._mapLatitude = result.latitude;
               row._mapLongitude = result.longitude;
               row._mapFromAddress = true;
@@ -1811,7 +1848,7 @@
     });
     refresh();
     window.setTimeout(() => map.invalidateSize(), 0);
-    return { map, refresh, pickApLocation };
+    return { map, refresh, pickApLocation, showAssignedAddress };
   }
 
   global.IsensixMap = { mount, mountJobs };

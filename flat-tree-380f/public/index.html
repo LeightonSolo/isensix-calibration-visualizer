@@ -680,6 +680,18 @@
   </section>
 </div>
 
+<dialog id="ap-main-site-dialog" class="ap-main-site-dialog" aria-labelledby="ap-main-site-title">
+  <form id="ap-main-site-form">
+    <h2 id="ap-main-site-title">Assign main-site address</h2>
+    <p id="ap-main-site-preview-status" role="status"></p>
+    <ul id="ap-main-site-preview-list" aria-label="APs to update" tabindex="0" hidden></ul>
+    <div class="ap-location-form-actions">
+      <button id="ap-main-site-cancel" type="button">Close</button>
+      <button id="ap-main-site-save" class="primary" type="submit" disabled>Assign address</button>
+    </div>
+  </form>
+</dialog>
+
 <div id="image-modal" class="modal-overlay" style="display: none;">
     <span class="close-modal">&times;</span>
     <img id="modal-image-content" class="modal-content" src="" alt="Full Resolution">

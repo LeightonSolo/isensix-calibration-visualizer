@@ -1065,6 +1065,102 @@ function getMainSiteAddressForServer(server) {
   return jobServers.includes(String(server)) ? address : '';
 }
 
+function canAssignMainSiteToAps() {
+  return !historicalRunId && jobInfoLoaded && Number(jobInfo?.active) === 1 &&
+    Number(jobInfo.id) > 0 && servers.length > 0 &&
+    servers.every(server => getMainSiteAddressForServer(server));
+}
+
+function assignMainSiteButtonHtml() {
+  return canAssignMainSiteToAps()
+    ? '<button type="button" onclick="previewMainSiteApAssignment()">Assign main-site address</button>'
+    : '';
+}
+
+let mainSiteApAssignment = null;
+
+async function previewMainSiteApAssignment() {
+  if (!canAssignMainSiteToAps()) return;
+  const dialog = document.getElementById('ap-main-site-dialog');
+  if (dialog.open) return;
+  const status = document.getElementById('ap-main-site-preview-status');
+  const list = document.getElementById('ap-main-site-preview-list');
+  const save = document.getElementById('ap-main-site-save');
+  const scope = { job_id: jobInfo.id, servers: [...servers] };
+  mainSiteApAssignment = scope;
+  status.textContent = 'Finding APs without a location…';
+  list.replaceChildren();
+  list.hidden = true;
+  save.disabled = true;
+  save.textContent = 'Assign address';
+  dialog.showModal();
+  try {
+    const query = new URLSearchParams({ job_id: scope.job_id });
+    scope.servers.forEach(server => query.append('server', server));
+    const response = await fetch(`${CONFIG.WORKER_URL}/ap-locations/main-site?${query}`, { headers: siteApiHeaders() });
+    const preview = await response.json();
+    if (mainSiteApAssignment !== scope || !dialog.open) return;
+    if (!response.ok) throw new Error(preview.error || 'Could not load eligible APs.');
+    const { locations, address, job_name: jobName } = preview;
+    Object.assign(scope, { address, locations });
+    const count = locations.length;
+    status.textContent = count
+      ? `Assign ${address} to ${count} unlocated AP${count === 1 ? '' : 's'} for ${jobName}. Existing locations are kept.`
+      : `All eligible APs for the selected servers already have a location, or no AP data is available for ${jobName}.`;
+    list.innerHTML = locations.map(row =>
+      `<li>SID ${escapeHtml(row.server)} · ${escapeHtml(row.access_point)}</li>`
+    ).join('');
+    list.hidden = !count;
+    save.disabled = !count;
+    if (count) save.textContent = `Assign ${count} AP${count === 1 ? '' : 's'}`;
+  } catch (error) {
+    if (mainSiteApAssignment === scope && dialog.open) status.textContent = error.message;
+  }
+}
+
+async function saveMainSiteApAssignment(event) {
+  event.preventDefault();
+  const scope = mainSiteApAssignment;
+  const dialog = document.getElementById('ap-main-site-dialog');
+  const status = document.getElementById('ap-main-site-preview-status');
+  const save = document.getElementById('ap-main-site-save');
+  const cancel = document.getElementById('ap-main-site-cancel');
+  if (!scope?.locations?.length || save.disabled) return;
+  if (String(jobInfo.id) !== String(scope.job_id) || servers.join(',') !== scope.servers.join(',')) {
+    status.textContent = 'The selected job or servers changed. Reopen the preview to continue.';
+    save.disabled = true;
+    return;
+  }
+  save.disabled = true;
+  cancel.disabled = true;
+  status.textContent = 'Saving main-site addresses…';
+  let savedCount;
+  try {
+    const response = await fetch(`${CONFIG.WORKER_URL}/ap-locations/main-site`, {
+      method: 'POST',
+      headers: { ...siteApiHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify(scope),
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || 'Could not assign the address.');
+    if (!result.saved) {
+      status.textContent = 'No APs were updated. Reopen the preview to check the latest locations.';
+      return;
+    }
+    savedCount = result.saved;
+    await Promise.all(scope.servers.map(loadApLocations));
+  } catch (error) {
+    status.textContent = error.message;
+    save.disabled = false;
+    return;
+  } finally {
+    cancel.disabled = false;
+  }
+  dialog.close();
+  if (currentTab !== 'map') switchTab('map');
+  await calibrationMapController?.showAssignedAddress(scope.address, savedCount);
+}
+
 function updateMainSiteAddressAction(server) {
   const button = document.getElementById('ap-use-main-site-address');
   const status = document.getElementById('ap-main-address-status');
@@ -3131,6 +3227,7 @@ function renderTable() {
   if (currentTab === 'types' || currentTab === 'zones' || currentTab === 'aps') {
     panelActions.innerHTML = breakdownToggleHtml();
   }
+  if (currentTab === 'aps') panelActions.insertAdjacentHTML('afterbegin', assignMainSiteButtonHtml());
   mainPanel?.classList.toggle('job-info-panel-active', currentTab === 'jobinfo');
   if (mainPanel) mainPanel.hidden = currentTab === 'map';
   if (mapView) mapView.hidden = currentTab !== 'map';
@@ -4422,7 +4519,7 @@ function buildCalibrationMapHTML() {
   return `<section class="calibration-map-panel" aria-labelledby="calibration-map-title">
       <div class="map-panel-heading">
         <div><h2 id="calibration-map-title">Calibration map</h2><p>Mapped sensor locations for the currently selected servers. Use the popup pages to review every AP at a location.</p></div>
-        <div class="map-actions"><span id="calibration-map-status" role="status">Loading AP locations…</span><button id="calibration-map-geocode" type="button" hidden>Map saved addresses</button><button id="calibration-map-refresh" type="button">Refresh</button><button id="calibration-map-worklist-toggle" type="button" aria-controls="calibration-map-footer" aria-expanded="false" hidden>Show AP list</button><button id="calibration-map-fullscreen" type="button" aria-controls="calibration-map-view" title="Press Esc to exit fullscreen">Fullscreen</button></div>
+        <div class="map-actions"><span id="calibration-map-status" role="status">Loading AP locations…</span><span id="calibration-map-main-site-action">${assignMainSiteButtonHtml()}</span><button id="calibration-map-geocode" type="button" hidden>Map saved addresses</button><button id="calibration-map-refresh" type="button">Refresh</button><button id="calibration-map-worklist-toggle" type="button" aria-controls="calibration-map-footer" aria-expanded="false" hidden>Show AP list</button><button id="calibration-map-fullscreen" type="button" aria-controls="calibration-map-view" title="Press Esc to exit fullscreen">Fullscreen</button></div>
       </div>
       <div id="calibration-map" class="isensix-map" role="application" aria-label="Calibration map for selected servers"></div>
       <div id="calibration-map-footer">
@@ -4487,6 +4584,7 @@ function mountCalibrationMap() {
     : '?servers=__none__';
   const key = servers.join('\u0000');
   if (calibrationMapController && calibrationMapKey === key) {
+    document.getElementById('calibration-map-main-site-action').innerHTML = assignMainSiteButtonHtml();
     calibrationMapController.refresh();
     return;
   }
@@ -4507,7 +4605,7 @@ function mountCalibrationMap() {
     dataUrl: `${CONFIG.WORKER_URL}/map/ap-locations${serverQuery}`,
     getApSensors: historicalRunId ? null : row => allSensors.filter(sensor =>
       String(sensor.server ?? '') === String(row.server ?? '') &&
-      String(sensor.access_point ?? '') === String(row.access_point ?? '') &&
+      String(sensor.access_point ?? '').trim() === String(row.access_point ?? '') &&
       !isSensorDisabled(sensor)
     ),
     onEditAp: async row => {
@@ -4922,6 +5020,13 @@ typeDetailModal?.addEventListener('click', event => {
 });
 const apLocationModal = document.getElementById('ap-location-modal');
 const apLocationModalHome = apLocationModal.parentElement;
+const apMainSiteDialog = document.getElementById('ap-main-site-dialog');
+const apMainSiteCancel = document.getElementById('ap-main-site-cancel');
+document.getElementById('ap-main-site-form').addEventListener('submit', saveMainSiteApAssignment);
+apMainSiteCancel.addEventListener('click', () => apMainSiteDialog.close());
+apMainSiteDialog.addEventListener('cancel', event => {
+  if (apMainSiteCancel.disabled) event.preventDefault();
+});
 document.getElementById('ap-location-close')?.addEventListener('click', closeApLocationEditor);
 document.getElementById('ap-location-cancel')?.addEventListener('click', closeApLocationEditor);
 document.getElementById('ap-location-form')?.addEventListener('submit', submitApLocationEditor);

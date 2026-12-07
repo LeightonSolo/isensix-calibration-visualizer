@@ -765,6 +765,91 @@ export default {
       return json({ ok: true });
     }
 
+    // Fill the main-site address for unlocated APs on the selected servers of one job.
+    if (['GET', 'POST'].includes(request.method) && pathname === '/ap-locations/main-site') {
+      const saving = request.method === 'POST';
+      const body = saving
+        ? await request.json() as Record<string, unknown>
+        : { job_id: url.searchParams.get('job_id'), servers: url.searchParams.getAll('server') };
+      const jobId = Number(body.job_id);
+      const selectedServers = Array.isArray(body.servers)
+        ? [...new Set(body.servers.map(server => String(server).trim()).filter(Boolean))]
+        : [];
+      if (!Number.isSafeInteger(jobId) || jobId <= 0 || !selectedServers.length) {
+        return json({ error: 'Select servers for a job with a main-site address.' }, 400);
+      }
+
+      const scope = `
+        WITH selected AS (SELECT value AS server FROM json_each(?)),
+        job AS (
+          SELECT job_name, trim(site_address) AS address
+          FROM job_info j
+          WHERE j.id = ? AND j.active = 1 AND trim(COALESCE(j.site_address, '')) <> ''
+            AND NOT EXISTS (
+              SELECT 1 FROM selected
+              WHERE instr(
+                ',' || replace(COALESCE(j.servers, ''), ' ', '') || ',',
+                ',' || selected.server || ','
+              ) = 0
+            )
+        ),
+        eligible AS (
+          SELECT DISTINCT c.server, trim(c.access_point) AS access_point
+          FROM selected JOIN calibrations c ON c.server = selected.server
+          LEFT JOIN ap_locations l
+            ON l.server = c.server AND l.access_point = trim(c.access_point)
+          WHERE trim(COALESCE(c.access_point, '')) <> ''
+            AND lower(trim(c.access_point)) <> 'no access point'
+            AND COALESCE(upper(trim(c.status)), '') NOT IN ('DISABLED', 'DISABLED SENSOR')
+            AND COALESCE(c.sensor_name, '') NOT LIKE '%◈%'
+            AND COALESCE(c.zone, '') NOT LIKE '%◈%'
+            AND trim(COALESCE(l.address, '')) = ''
+            AND l.latitude IS NULL AND l.longitude IS NULL AND l.location_id IS NULL
+        )
+      `;
+      const scopeBindings = [JSON.stringify(selectedServers), jobId] as const;
+      if (!saving) {
+        const preview = await env.DB.prepare(`
+          ${scope}
+          SELECT job.job_name, job.address, COALESCE((
+            SELECT json_group_array(json_object('server', server, 'access_point', access_point))
+            FROM (SELECT * FROM eligible ORDER BY server, access_point)
+          ), '[]') AS locations
+          FROM job
+        `).bind(...scopeBindings).first<{ job_name: string; address: string; locations: string }>();
+        if (!preview) return json({ error: 'Select servers from one active job with a main-site address.' }, 409);
+        return json({ job_name: preview.job_name, address: preview.address, locations: JSON.parse(preview.locations) });
+      }
+
+      const targets = body.locations;
+      if (typeof body.address !== 'string' || !body.address.trim() || !Array.isArray(targets) || !targets.length) {
+        return json({ error: 'Preview the main-site assignment before saving.' }, 400);
+      }
+      const result = await env.DB.prepare(`
+        ${scope},
+        targets AS (
+          SELECT json_extract(value, '$.server') AS server,
+                 json_extract(value, '$.access_point') AS access_point
+          FROM json_each(?)
+          WHERE type = 'object'
+        )
+        INSERT INTO ap_locations (server, access_point, address, updated_at)
+        SELECT eligible.server, eligible.access_point, job.address, datetime('now')
+        FROM eligible CROSS JOIN job
+        WHERE job.address = ? AND EXISTS (
+          SELECT 1 FROM targets
+          WHERE targets.server = eligible.server AND targets.access_point = eligible.access_point
+        )
+        ON CONFLICT(server, access_point) DO UPDATE SET
+          address = excluded.address,
+          updated_at = excluded.updated_at
+        WHERE trim(COALESCE(ap_locations.address, '')) = ''
+          AND ap_locations.latitude IS NULL AND ap_locations.longitude IS NULL
+          AND ap_locations.location_id IS NULL
+      `).bind(...scopeBindings, JSON.stringify(targets), body.address).run();
+      return json({ saved: result.meta.changes });
+    }
+
     // POST /ap-locations/batch — save one manually adjusted pin for several APs.
     if (request.method === 'POST' && pathname === '/ap-locations/batch') {
       const body = await request.json() as Record<string, any>;
@@ -1019,7 +1104,7 @@ export default {
       const { results } = await env.DB.prepare(`
         SELECT
           c.server,
-          c.access_point,
+          trim(c.access_point) AS access_point,
           s.hostname AS server_hostname,
           s.customer AS server_customer,
           MAX((
@@ -1057,15 +1142,15 @@ export default {
         FROM calibrations c
         LEFT JOIN servers s ON s.server = c.server
         LEFT JOIN ap_locations l
-          ON l.server = c.server AND l.access_point = c.access_point
+          ON l.server = c.server AND l.access_point = trim(c.access_point)
         LEFT JOIN physical_locations p ON p.id = l.location_id
         LEFT JOIN exceptions e
           ON e.sensor_id = c.sensor_id
          AND e.server = c.server
          AND e.year = CAST(strftime('%Y', 'now') AS INTEGER)
         WHERE ${filters.join(' AND ')}
-        GROUP BY c.server, c.access_point, s.hostname, s.customer
-        ORDER BY c.server, c.access_point
+        GROUP BY c.server, trim(c.access_point), s.hostname, s.customer
+        ORDER BY c.server, trim(c.access_point)
       `).bind(...bindings).all<Record<string, any>>();
 
       return json({

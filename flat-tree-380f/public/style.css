@@ -2359,6 +2359,19 @@ table.summary tr:hover td { background: var(--bg-row-hover); }
 #calibration-map-view:fullscreen .isensix-map { flex:1; height:auto; min-height:0; }
 #calibration-map-view:fullscreen #calibration-map-footer { flex:none; max-height:35vh; overflow:auto; }
 
+.ap-main-site-dialog {
+  width:min(520px, calc(100% - 24px));
+  max-height:calc(100dvh - 24px);
+  padding:18px;
+  border:1px solid var(--border);
+  border-radius:var(--radius-md);
+  background:var(--bg-panel);
+  color:var(--text-primary);
+}
+.ap-main-site-dialog::backdrop { background:rgba(0,0,0,.65); }
+.ap-main-site-dialog h2 { margin:0; font-size:16px; }
+#ap-main-site-preview-list { max-height:35vh; overflow:auto; padding-left:24px; }
+
 :root[data-theme="dark"] .isensix-map .leaflet-tile-pane { filter:invert(90%) hue-rotate(180deg) brightness(.78) contrast(.92); }
 :root[data-theme="dark"] .isensix-map .leaflet-popup-content-wrapper,
 :root[data-theme="dark"] .isensix-map .leaflet-popup-tip { background:#20252d; color:var(--text-primary); }
