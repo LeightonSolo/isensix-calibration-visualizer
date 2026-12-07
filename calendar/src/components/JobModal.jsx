@@ -166,6 +166,7 @@ export default function JobModal({
   });
 
   const [saving, setSaving] = useState(false);
+  const [phonePane, setPhonePane] = useState('event');
   const jobNames = getJobInfoNames(jobInfoMap);
   const visibleJobNames = filterJobInfoNames(jobNames, title, jobOptionsMode === 'all');
   const linkedJobInfo = event?.job_info_id
@@ -325,8 +326,12 @@ export default function JobModal({
 
   return (
     <div style={S.overlay} onClick={e => e.target === e.currentTarget && onClose()}>
-      <div style={S.modal}>
-        <div style={S.formPane}>
+      <div className={`job-modal job-modal--${phonePane}`} style={S.modal}>
+        <div className="job-modal-phone-tabs" aria-label="Event editor views">
+          <button type="button" aria-pressed={phonePane === 'event'} onClick={() => setPhonePane('event')}>Edit event</button>
+          <button type="button" aria-pressed={phonePane === 'info'} onClick={() => setPhonePane('info')}>Job info</button>
+        </div>
+        <div className="job-modal-form" style={S.formPane}>
           <div style={S.title}>{isNew ? 'New event' : 'Edit event'}</div>
 
           {isNew && onSwitchToUnavailable && (
@@ -404,7 +409,7 @@ export default function JobModal({
         </div>
 
         {/* Type + Status */}
-        <div style={S.row}>
+        <div className="job-modal-row" style={S.row}>
           <div style={S.col}>
             <label style={S.label}>Type</label>
             <select style={S.input} value={eventType}
@@ -437,7 +442,7 @@ export default function JobModal({
         </div>
 
         {/* Customer + Ticket */}
-        <div style={S.row}>
+        <div className="job-modal-row" style={S.row}>
           <div style={S.col}>
             <label style={S.label}>Customer</label>
             <input style={S.input} value={customer}
@@ -463,7 +468,7 @@ export default function JobModal({
         </div>
 
         {/* Dates */}
-        <div style={S.row}>
+        <div className="job-modal-row" style={S.row}>
           <div style={S.col}>
             <label style={S.label}>Start date *</label>
             <input style={S.input} type="date" value={startDate}
@@ -605,6 +610,7 @@ export default function JobModal({
         </div>
         </div>
 
+        <div className="job-modal-info">
         <JobInfoPanel
           selectedEvent={previewEvent}
           assignments={previewAssignments}
@@ -620,6 +626,7 @@ export default function JobModal({
             ? 'No matching Job Info record. Choose a suggestion or continue with this custom event name.'
             : 'Start typing a job name to preview scheduling details.'}
         />
+        </div>
       </div>
     </div>
   );

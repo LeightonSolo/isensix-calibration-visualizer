@@ -525,3 +525,20 @@ button.agenda-card { cursor: pointer; }
   .travel-card-heading, .travel-help, .travel-booked-count { font-size: 14px; }
   .travel-save-row { background: var(--cal-sidebar); padding: 8px 0 max(8px, env(safe-area-inset-bottom)); }
 }
+
+.job-modal-phone-tabs { display: none; }
+.job-modal-info { display: flex; min-height: 0; }
+@media (max-width: 600px) {
+  .job-modal { width: 100% !important; height: 100dvh !important; max-height: 100dvh !important; border-radius: 0 !important; flex-direction: column; }
+  .job-modal-phone-tabs { display: flex; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--cal-border); flex-shrink: 0; }
+  .job-modal-phone-tabs button { min-height: 44px; padding: 8px 14px; border: 1px solid var(--cal-border); border-radius: 6px; background: var(--cal-input); color: var(--cal-text); font: inherit; }
+  .job-modal-phone-tabs button[aria-pressed="true"] { background: var(--cal-accent); border-color: var(--cal-accent); color: white; }
+  .job-modal-form { padding: 14px 12px max(14px, env(safe-area-inset-bottom)) !important; gap: 12px !important; }
+  .job-modal--info .job-modal-form, .job-modal--event .job-modal-info { display: none !important; }
+  .job-modal-info { flex: 1; min-height: 0; }
+  .job-modal-info .job-info-panel--embedded { width: 100% !important; height: 100% !important; }
+  .job-modal-form input, .job-modal-form select, .job-modal-form textarea { font-size: 16px !important; min-height: 44px; }
+  .job-modal-form .job-modal-row > div { min-width: 0; }
+  .job-modal-form input[type="date"] { min-width: 0; }
+  .job-modal-form > div:last-child button { min-height: 44px; }
+}

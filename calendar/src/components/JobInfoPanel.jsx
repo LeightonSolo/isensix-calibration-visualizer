@@ -326,7 +326,7 @@ export default function JobInfoPanel({
       height: embedded ? 'auto' : '100%', overflow: 'hidden',
       minHeight: 0,
     }}>
-      {!embedded && selectedEvent && <button type="button" className="phone-panel-close" onClick={onClose} aria-label="Close job details">? Schedule</button>}
+      {!embedded && selectedEvent && <button type="button" className="phone-panel-close" onClick={onClose} aria-label="Close job details">Back to schedule</button>}
       {/* Header */}
       <div style={{
         padding: '10px 14px 8px',
