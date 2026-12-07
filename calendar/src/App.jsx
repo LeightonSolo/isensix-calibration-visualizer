@@ -524,11 +524,14 @@ export default function App() {
       {/* Main content — grid/list + side panel */}
       <div className="phone-controls">
         {tab === 'grid' && <div className="phone-view-switch" aria-label="Schedule view"><button type="button" aria-pressed={scheduleView === 'agenda'} onClick={() => setScheduleView('agenda')}>Agenda</button><button type="button" aria-pressed={scheduleView === 'grid'} onClick={() => setScheduleView('grid')}>Grid</button></div>}
-        <details className="phone-menu"><summary>More</summary>
-          <a href="../index.html">Calibration</a><a href="../jobs.html">Jobs</a>
+        <details className="phone-menu" onClick={event => {
+          if (event.target.closest('a, button')) event.currentTarget.open = false;
+        }}><summary>More <span aria-hidden="true" className="phone-menu-chevron" /></summary>
+          <div className="phone-menu-items"><a href="../index.html">Calibration</a><a href="../jobs.html">Jobs</a>
           <button type="button" onClick={() => downloadCalendarExport({ events: allEvents, assignments: allAssignments, techEvents })}>Export Excel</button>
           <button type="button" onClick={toggleTheme}>{theme === 'dark' ? 'Light mode' : 'Dark mode'}</button><button type="button" onClick={handleSiteLock}>Lock site</button>
           {editorToken ? <><span>Editor: {editorName}</span><button type="button" onClick={() => { setGateNameOnly(true); setShowGate(true); }}>Change user</button><button type="button" onClick={handleLock}>Lock editor</button></> : <button type="button" onClick={() => { setGateNameOnly(false); setShowGate(true); }}>Editor login</button>}
+          </div>
         </details>
       </div>
       <div className="calendar-main-layout">

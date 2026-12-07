@@ -495,20 +495,26 @@ button.agenda-card { cursor: pointer; }
 .agenda-card strong { font-size: 15px; overflow-wrap: anywhere; }
 .agenda-card span { color: var(--cal-text-secondary); }
 @media (max-width: 600px) {
-  .calendar-navbar { padding: 8px 12px !important; }
+  .calendar-navbar { padding: 5px 12px !important; }
   .calendar-global-links { display: none !important; }
-  .calendar-toolbar { padding: 8px 12px !important; gap: 6px !important; }
+  .calendar-toolbar { padding: 5px 12px !important; gap: 4px 6px !important; }
   .calendar-export, .calendar-account-controls { display: none !important; }
   .calendar-date-nav { margin-left: 0 !important; }
-  .calendar-toolbar button { min-height: 38px; }
-  .phone-controls { display: flex; position: relative; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 12px; border-bottom: 1px solid var(--cal-border); }
+  .calendar-toolbar button { min-height: 36px; }
+  .phone-controls { display: flex; position: relative; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 12px; border-bottom: 1px solid var(--cal-border); }
   .phone-view-switch { display: flex; gap: 5px; }
   .phone-controls button, .phone-menu summary, .phone-panel-close { min-height: 40px; padding: 8px 12px; background: var(--cal-input); color: var(--cal-text); border: 1px solid var(--cal-border); border-radius: 6px; font: inherit; cursor: pointer; }
   .phone-view-switch [aria-pressed=true] { background: var(--cal-accent); color: white; }
   .phone-menu { position: relative; margin-left: auto; }
-  .phone-menu summary { list-style: none; }
-  .phone-menu[open] { position: absolute; right: 12px; top: 8px; z-index: 25; padding: 6px; background: var(--cal-panel); border: 1px solid var(--cal-border); border-radius: 6px; }
-  .phone-menu[open] > :not(summary) { display: block; width: 100%; text-align: left; margin-top: 4px; }
+  .phone-menu summary { display: flex; align-items: center; gap: 8px; box-sizing: border-box; list-style: none; white-space: nowrap; }
+  .phone-menu summary::-webkit-details-marker { display: none; }
+  .phone-menu-chevron { width: 6px; height: 6px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(45deg) translateY(-2px); }
+  .phone-menu[open] { z-index: 25; }
+  .phone-menu[open] summary { border-color: var(--cal-accent); }
+  .phone-menu-items { position: absolute; right: 0; top: calc(100% + 5px); width: max-content; min-width: 170px; max-width: min(260px, 90vw); max-height: min(70dvh, 420px); overflow-y: auto; box-sizing: border-box; padding: 5px; background: var(--cal-panel); border: 1px solid var(--cal-border-strong); border-radius: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, .35); }
+  .phone-menu-items a, .phone-menu-items button { display: flex; align-items: center; width: 100%; box-sizing: border-box; min-height: 40px; margin: 0; padding: 8px 10px; text-align: left; text-decoration: none; background: transparent; border: 0; border-radius: 4px; color: var(--cal-text); font: inherit; }
+  .phone-menu-items a:hover, .phone-menu-items button:hover { background: var(--cal-input); }
+  .phone-menu-items span { display: block; padding: 8px 10px; color: var(--cal-text-secondary); overflow-wrap: anywhere; }
   .job-info-panel.job-info-panel--empty:not(.job-info-panel--embedded) { display: none !important; }
   .job-info-panel:not(.job-info-panel--embedded) { position: fixed; inset: 0; width: 100% !important; height: 100dvh !important; max-height: 100dvh; z-index: 30; border: 0; border-radius: 0; }
   .phone-panel-close { display: block; flex-shrink: 0; align-self: flex-start; margin: 8px 12px 0; }
@@ -519,5 +525,3 @@ button.agenda-card { cursor: pointer; }
   .travel-card-heading, .travel-help, .travel-booked-count { font-size: 14px; }
   .travel-save-row { background: var(--cal-sidebar); padding: 8px 0 max(8px, env(safe-area-inset-bottom)); }
 }
-
-@media (max-width: 600px) { .phone-menu a { display: block; padding: 10px 12px; color: var(--cal-text); } }
