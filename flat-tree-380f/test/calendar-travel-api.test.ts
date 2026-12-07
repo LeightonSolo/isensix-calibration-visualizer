@@ -43,6 +43,17 @@ function createMockDb(eventAvailable = true) {
 }
 
 describe('Calendar travel API', () => {
+  it('uses event scope when a client supplies both event and job IDs', async () => {
+    const { db, statements } = createMockDb();
+    const response = await worker.fetch(apiRequest('/calendar/travel', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ event_id: 42, job_info_id: 7, items: [] }),
+    }), { ...baseEnv, DB: db } as unknown as Env);
+    expect(response.status).toBe(200);
+    expect(statements.some(s => s.sql.includes('DELETE FROM calendar_event_travel_items') && s.bindings[0] === 42)).toBe(true);
+    expect(statements.some(s => s.sql.includes('DELETE FROM travel_items'))).toBe(false);
+  });
   it('loads event travel for non-excluded calendar types, including upgrades', async () => {
     const { db, statements } = createMockDb();
     const response = await worker.fetch(

@@ -177,9 +177,7 @@ export default function TravelPanel({ jobInfo, event, onTravelSaved }) {
   useEffect(() => {
     let cancelled = false;
     setMessage('');
-    const scope = jobInfo?.id
-      ? `job_info_id=${encodeURIComponent(jobInfo.id)}`
-      : event?.id ? `event_id=${encodeURIComponent(event.id)}` : null;
+    const scope = event?.id ? `event_id=${encodeURIComponent(event.id)}` : null;
     if (!scope) {
       setItems([]);
       return undefined;
@@ -196,7 +194,7 @@ export default function TravelPanel({ jobInfo, event, onTravelSaved }) {
       .catch(error => { if (!cancelled) setMessage(error.message); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [jobInfo?.id, event?.id]);
+  }, [event?.id]);
 
   function updateItem(index, updates) {
     setItems(current => current.map((item, itemIndex) => itemIndex === index ? { ...item, ...updates } : item));
@@ -216,14 +214,14 @@ export default function TravelPanel({ jobInfo, event, onTravelSaved }) {
   }
 
   async function save() {
-    if (!jobInfo?.id && !event?.id) return;
+    if (!event?.id) return;
     setSaving(true);
     setMessage('Saving…');
     try {
       const response = await fetch(`${CONFIG.WORKER_URL}/calendar/travel`, {
         method: 'POST',
         headers: siteHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ job_info_id: jobInfo?.id ?? null, event_id: event?.id ?? null, items }),
+        body: JSON.stringify({ event_id: event.id, items }),
       });
       if (!response.ok) throw new Error(response.status === 403 ? 'Site access required.' : 'Could not save travel information.');
       const result = await response.json();
@@ -236,12 +234,12 @@ export default function TravelPanel({ jobInfo, event, onTravelSaved }) {
     }
   }
 
-  if (!jobInfo?.id && !event?.id) return <div className="travel-empty-panel">Travel details are unavailable for this event.</div>;
+  if (!event?.id) return <div className="travel-empty-panel">Travel details are unavailable for this event.</div>;
   if (loading) return <div className="travel-empty-panel">Loading travel information…</div>;
 
   return (
     <div className="travel-panel">
-      <div className="travel-help">Shared travel details for this job.</div>
+      <div className="travel-help">Shared travel details for this event.</div>
       {grouped.map(kind => (
         <section className="travel-card" key={kind.key}>
           <div className="travel-card-heading">

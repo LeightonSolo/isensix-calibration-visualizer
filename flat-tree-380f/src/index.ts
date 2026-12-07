@@ -1920,8 +1920,9 @@ export default {
       }
       const jobInfoId = Number(url.searchParams.get('job_info_id') || requestBody.job_info_id || 0);
       const eventId = Number(url.searchParams.get('event_id') || requestBody.event_id || 0);
-      const hasJobInfoId = Number.isInteger(jobInfoId) && jobInfoId > 0;
       const hasEventId = Number.isInteger(eventId) && eventId > 0;
+      // Event scope takes precedence even for older clients that send both IDs.
+      const hasJobInfoId = !hasEventId && Number.isInteger(jobInfoId) && jobInfoId > 0;
       if (!hasJobInfoId && !hasEventId) {
         return json({ error: 'A valid job_info_id or event_id is required' }, 400);
       }
