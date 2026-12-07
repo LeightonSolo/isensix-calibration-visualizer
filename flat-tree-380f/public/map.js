@@ -170,7 +170,7 @@
     return new Promise(resolve => window.setTimeout(resolve, milliseconds));
   }
 
-  function buildPopup(row, groupedCount = 1, fallbackJobName = '', includeJobName = true) {
+  function buildPopup(row, groupedCount = 1, fallbackJobName = '', includeJobName = true, showSensorList = false) {
     const location = [row.address, row.floor && `Floor ${row.floor}`, row.room && `Room ${row.room}`]
       .filter(Boolean).join(' · ');
     const jobName = String(row.job_name || row.server_customer || fallbackJobName || '').trim();
@@ -184,19 +184,43 @@
           ? 'GPS coordinates captured'
           : 'Saved coordinates';
     const adjustKey = encodeURIComponent(rowKey(row));
+    const sensorCount = Number(row.sensor_count) || 0;
+    const sensorLabel = `${sensorCount} sensor${sensorCount === 1 ? '' : 's'}`;
+    const canShowSensors = showSensorList && sensorCount > 0;
+    const sensorControl = canShowSensors
+      ? `<button type="button" class="map-ap-sensor-toggle" data-map-ap-sensors="${escapeHtml(adjustKey)}" aria-expanded="false">View ${sensorLabel}</button>`
+      : sensorLabel;
     return `<details class="map-ap-details">
-      <summary><span class="map-ap-summary-name">${escapeHtml(row.access_point)}</span><span class="map-ap-summary-count">${Number(row.sensor_count) || 0} sensors</span></summary>
+      <summary><span class="map-ap-summary-name">${escapeHtml(row.access_point)}</span><span class="map-ap-summary-count">${sensorLabel}</span></summary>
       <div class="map-ap-detail-body">
         ${includeJobName && jobName ? `<div class="map-job-name">${escapeHtml(jobName)}</div>` : ''}
-        ${serverLinkHtml(row.server, row.server_hostname)} · ${Number(row.sensor_count) || 0} sensors<br>
+        ${serverLinkHtml(row.server, row.server_hostname)} · ${sensorControl}<br>
         ${Number(row.calibrated_count) || 0} calibrated · ${Number(row.remaining) || 0} remaining<br>
         ${sharedLocation ? `<span class="map-location-name">${escapeHtml(sharedLocation)}</span><br>` : ''}
         ${location ? `${escapeHtml(location)}<br>` : ''}
         <small>${escapeHtml(source)}${groupedCount > 1 ? ` · ${groupedCount} APs at this point` : ''}</small><br>
         <button type="button" class="map-pin-adjust" data-map-adjust="${escapeHtml(adjustKey)}">Move pin</button>
         <button type="button" class="map-location-edit" data-map-location="${escapeHtml(adjustKey)}">${row.location_id ? 'Edit location details' : 'Add location details'}</button>
+        ${canShowSensors ? '<div class="map-ap-sensor-list" data-map-ap-sensor-list hidden></div>' : ''}
       </div>
     </details>`;
+  }
+
+  function buildApSensorList(sensors, expectedCount) {
+    if (!sensors.length) return '<div class="muted">No matching sensors in the loaded dashboard data.</div>';
+    const sorted = [...sensors].sort((a, b) => String(a.sensor_name || '').localeCompare(
+      String(b.sensor_name || ''), undefined, { numeric: true, sensitivity: 'base' }
+    ));
+    const coverage = sorted.length !== Number(expectedCount)
+      ? `<div class="muted">${sorted.length} matching sensors loaded · ${Number(expectedCount) || 0} on the map</div>`
+      : '';
+    return `${coverage}<ul aria-label="Sensors on this AP">${sorted.map(sensor => {
+      const name = sensor.sensor_name || (sensor.sensor_id ? `Sensor #${sensor.sensor_id}` : 'Unnamed sensor');
+      const zone = String(sensor.zone || '').trim();
+      const cpAddress = String(sensor.cp_address || '').trim();
+      const details = [zone, cpAddress ? `CP ${cpAddress}` : ''].filter(Boolean).join(' · ');
+      return `<li><strong>${escapeHtml(name)}</strong>${details ? `<span class="muted">${escapeHtml(details)}</span>` : ''}</li>`;
+    }).join('')}</ul>`;
   }
 
   function buildDashboardPopup(group, page = 0, options = {}) {
@@ -223,7 +247,7 @@
     const jobNames = [...rowsByJob.keys()];
     const groupJobName = jobNames.length === 1 ? jobNames[0] : '';
     const jobSections = [...rowsByJob.entries()].map(([jobName, rowsForJob]) =>
-      `<div class="map-job-section">${jobNames.length > 1 ? `<strong class="map-job-name">${escapeHtml(jobName)}</strong>` : ''}${rowsForJob.map(row => buildPopup(row, group.rows.length, '', false)).join('<hr>')}</div>`
+      `<div class="map-job-section">${jobNames.length > 1 ? `<strong class="map-job-name">${escapeHtml(jobName)}</strong>` : ''}${rowsForJob.map(row => buildPopup(row, group.rows.length, '', false, typeof options.getApSensors === 'function')).join('<hr>')}</div>`
     ).join('');
     const pagination = pageCount > 1
       ? `<div class="map-job-pagination"><button type="button" data-map-page="${currentPage - 1}" ${currentPage === 0 ? 'disabled' : ''}>Previous</button><span>APs ${currentPage * pageSize + 1}-${Math.min(group.rows.length, (currentPage + 1) * pageSize)} of ${group.rows.length}</span><button type="button" data-map-page="${currentPage + 1}" ${currentPage >= pageCount - 1 ? 'disabled' : ''}>Next</button></div>`
@@ -1635,6 +1659,24 @@
                bindPopupControls();
              });
            });
+          popupRoot?.querySelectorAll('[data-map-ap-sensors]').forEach(button => {
+            if (button.dataset.mapBound === 'true') return;
+            button.dataset.mapBound = 'true';
+            const list = button.closest('.map-ap-detail-body')?.querySelector('[data-map-ap-sensor-list]');
+            if (!list) return;
+            global.L.DomEvent?.disableScrollPropagation(list);
+            const closedLabel = button.textContent;
+            button.addEventListener('click', event => {
+              event.stopPropagation();
+              const row = group.rows.find(candidate => encodeURIComponent(rowKey(candidate)) === button.dataset.mapApSensors);
+              if (!row) return;
+              const opening = list.hidden;
+              if (opening) list.innerHTML = buildApSensorList(options.getApSensors(row), row.sensor_count);
+              list.hidden = !opening;
+              button.setAttribute('aria-expanded', String(opening));
+              button.textContent = opening ? 'Hide sensors' : closedLabel;
+            });
+          });
           popupRoot?.querySelectorAll('[data-map-adjust]').forEach(button => {
             if (button.dataset.mapBound === 'true') return;
             button.dataset.mapBound = 'true';

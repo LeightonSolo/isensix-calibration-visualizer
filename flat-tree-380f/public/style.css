@@ -2292,6 +2292,11 @@ table.summary tr:hover td { background: var(--bg-row-hover); }
 .map-ap-summary-name { flex:1; color:var(--accent-light-blue); font-weight:600; }
 .map-ap-summary-count { color:var(--text-muted); font-size:11px; white-space:nowrap; }
 .map-ap-detail-body { padding:5px 5px 2px 17px; line-height:1.35; }
+.map-ap-sensor-toggle { padding:0; border:0; background:transparent; color:var(--accent-light-blue); font:inherit; text-decoration:underline; text-underline-offset:2px; }
+.map-ap-sensor-list { max-height:9rem; margin-top:6px; padding:5px 7px; overflow:auto; overscroll-behavior:contain; border:1px solid var(--border); border-radius:4px; overflow-wrap:anywhere; }
+.map-ap-sensor-list ul { margin:0; padding:0; list-style:none; }
+.map-ap-sensor-list li + li { margin-top:4px; padding-top:4px; border-top:1px solid var(--border); }
+.map-ap-sensor-list li span { display:block; }
 .map-server-link { color:var(--accent-light-blue); text-decoration:underline; text-underline-offset:2px; }
 .map-sensor-tooltip { border:1px solid #477db4; background:#173451; color:#fff; font-weight:600; }
 .map-marker-count { padding:0 !important; border:0 !important; background:transparent !important; box-shadow:none !important; color:#fff !important; font-size:11px; font-weight:700; line-height:1; pointer-events:none; text-shadow:0 1px 2px rgba(0,0,0,.95); white-space:nowrap; }
@@ -2340,6 +2345,19 @@ table.summary tr:hover td { background: var(--bg-row-hover); }
 .map-job-pagination { display:flex; align-items:center; justify-content:space-between; gap:7px; padding-top:7px; color:var(--text-muted); font-size:10px; }
 .map-job-pagination button { padding:3px 7px; }
 @media (max-width:700px) { .calibration-map-panel .map-panel-heading { flex-direction:column; } .calibration-map-panel .map-actions { justify-content:flex-start; } .calibration-map-panel .isensix-map { min-height:360px; height:65vh; } }
+
+#calibration-map-view:fullscreen { background:var(--bg-panel); }
+#calibration-map-view:fullscreen .calibration-map-panel {
+  display:flex;
+  flex-direction:column;
+  height:100%;
+  border:0;
+  border-radius:0;
+}
+#calibration-map-view:fullscreen .map-panel-heading { flex:none; }
+#calibration-map-view:fullscreen .map-panel-heading p { display:none; }
+#calibration-map-view:fullscreen .isensix-map { flex:1; height:auto; min-height:0; }
+#calibration-map-view:fullscreen #calibration-map-footer { flex:none; max-height:35vh; overflow:auto; }
 
 :root[data-theme="dark"] .isensix-map .leaflet-tile-pane { filter:invert(90%) hue-rotate(180deg) brightness(.78) contrast(.92); }
 :root[data-theme="dark"] .isensix-map .leaflet-popup-content-wrapper,

@@ -4422,14 +4422,62 @@ function buildCalibrationMapHTML() {
   return `<section class="calibration-map-panel" aria-labelledby="calibration-map-title">
       <div class="map-panel-heading">
         <div><h2 id="calibration-map-title">Calibration map</h2><p>Mapped sensor locations for the currently selected servers. Use the popup pages to review every AP at a location.</p></div>
-        <div class="map-actions"><span id="calibration-map-status" role="status">Loading AP locations…</span><button id="calibration-map-geocode" type="button" hidden>Map saved addresses</button><button id="calibration-map-refresh" type="button">Refresh</button></div>
+        <div class="map-actions"><span id="calibration-map-status" role="status">Loading AP locations…</span><button id="calibration-map-geocode" type="button" hidden>Map saved addresses</button><button id="calibration-map-refresh" type="button">Refresh</button><button id="calibration-map-worklist-toggle" type="button" aria-controls="calibration-map-footer" aria-expanded="false" hidden>Show AP list</button><button id="calibration-map-fullscreen" type="button" aria-controls="calibration-map-view" title="Press Esc to exit fullscreen">Fullscreen</button></div>
       </div>
       <div id="calibration-map" class="isensix-map" role="application" aria-label="Calibration map for selected servers"></div>
-      <div class="map-legend" aria-label="Map legend"><span><i class="map-legend-marker"></i>Mapped location</span><span><i class="map-legend-size"></i>Marker size represents sensors</span><span>Green markers are complete for the current calibration window</span></div>
-      <div id="calibration-map-list" class="map-details"></div>
-      <p class="map-attribution-note">Markers aggregate APs within roughly 75 meters. Address-based points are estimates; GPS coordinates are used when available.</p>
+      <div id="calibration-map-footer">
+        <div class="map-legend" aria-label="Map legend"><span><i class="map-legend-marker"></i>Mapped location</span><span><i class="map-legend-size"></i>Marker size represents sensors</span><span>Green markers are complete for the current calibration window</span></div>
+        <div id="calibration-map-list" class="map-details"></div>
+        <p class="map-attribution-note">Markers aggregate APs within roughly 75 meters. Address-based points are estimates; GPS coordinates are used when available.</p>
+      </div>
     </section>`;
 }
+
+function resizeCalibrationMap() {
+  requestAnimationFrame(() => calibrationMapController?.map.invalidateSize({ animate: false }));
+}
+
+function bindCalibrationMapFullscreen(view, panel) {
+  const fullscreenButton = panel.querySelector('#calibration-map-fullscreen');
+  const listButton = panel.querySelector('#calibration-map-worklist-toggle');
+  const footer = panel.querySelector('#calibration-map-footer');
+
+  function setListVisible(visible) {
+    footer.hidden = !visible;
+    listButton.setAttribute('aria-expanded', String(visible));
+    listButton.textContent = visible ? 'Hide AP list' : 'Show AP list';
+    resizeCalibrationMap();
+  }
+
+  function syncFullscreen() {
+    const fullscreen = document.fullscreenElement === view;
+    fullscreenButton.textContent = fullscreen ? 'Exit fullscreen' : 'Fullscreen';
+    listButton.hidden = !fullscreen;
+    setListVisible(!fullscreen);
+    // A native fullscreen element only displays its own descendants.
+    const parent = fullscreen ? view : apLocationModalHome;
+    if (apLocationModal.parentElement !== parent) {
+      const focused = apLocationModal.contains(document.activeElement) ? document.activeElement : null;
+      parent.append(apLocationModal);
+      focused?.focus({ preventScroll: true });
+    }
+  }
+
+  fullscreenButton.addEventListener('click', async () => {
+    try {
+      if (document.fullscreenElement === view) await document.exitFullscreen();
+      else await view.requestFullscreen();
+    } catch {
+      panel.querySelector('#calibration-map-status').textContent = 'Fullscreen is unavailable in this browser window.';
+    }
+  });
+  listButton.addEventListener('click', () => setListVisible(footer.hidden));
+  view.addEventListener('fullscreenchange', syncFullscreen);
+  if (document.fullscreenElement === view) syncFullscreen();
+  return () => view.removeEventListener('fullscreenchange', syncFullscreen);
+}
+
+let unbindCalibrationMapFullscreen = null;
 
 function mountCalibrationMap() {
   const view = document.getElementById('calibration-map-view');
@@ -4443,7 +4491,10 @@ function mountCalibrationMap() {
     return;
   }
   calibrationMapController?.map?.remove();
-  view.innerHTML = buildCalibrationMapHTML();
+  unbindCalibrationMapFullscreen?.();
+  view.querySelector('.calibration-map-panel')?.remove();
+  view.insertAdjacentHTML('afterbegin', buildCalibrationMapHTML());
+  unbindCalibrationMapFullscreen = bindCalibrationMapFullscreen(view, view.firstElementChild);
   const container = document.getElementById('calibration-map');
   if (!container) return;
   calibrationMapController = window.IsensixMap.mount({
@@ -4454,6 +4505,11 @@ function mountCalibrationMap() {
     geocode: 'calibration-map-geocode',
     jobName: jobInfo.job_name || currentCustomer || '',
     dataUrl: `${CONFIG.WORKER_URL}/map/ap-locations${serverQuery}`,
+    getApSensors: historicalRunId ? null : row => allSensors.filter(sensor =>
+      String(sensor.server ?? '') === String(row.server ?? '') &&
+      String(sensor.access_point ?? '') === String(row.access_point ?? '') &&
+      !isSensorDisabled(sensor)
+    ),
     onEditAp: async row => {
       const server = String(row.server || '').trim();
       const accessPoint = String(row.access_point || '').trim();
@@ -4865,6 +4921,7 @@ typeDetailModal?.addEventListener('click', event => {
   if (event.target === typeDetailModal) closeTypeDetails();
 });
 const apLocationModal = document.getElementById('ap-location-modal');
+const apLocationModalHome = apLocationModal.parentElement;
 document.getElementById('ap-location-close')?.addEventListener('click', closeApLocationEditor);
 document.getElementById('ap-location-cancel')?.addEventListener('click', closeApLocationEditor);
 document.getElementById('ap-location-form')?.addEventListener('submit', submitApLocationEditor);
