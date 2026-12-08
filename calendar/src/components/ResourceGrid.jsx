@@ -20,6 +20,7 @@ import {
 } from '../utils/calendarAssignments.js';
 import { techEventLabel } from '../utils/techEventLabels.js';
 import { statusForShortcut } from '../utils/eventStatusShortcuts.js';
+import { siteHeaders } from '../utils/siteAuth.js';
 
 const COL_W  = 116;
 const MATT_COL_W = 84;
@@ -83,7 +84,29 @@ export default function ResourceGrid({
   const [modal,     setModal]     = useState(null);
   const [dragOver,  setDragOver]  = useState(null);
   const [hoverCard, setHoverCard] = useState(null);
+  const [travelCounts, setTravelCounts] = useState(null);
   const dragRef = useRef(null);
+
+  useEffect(() => {
+    const id = hoverCard?.type === 'job' && !hoverCard.data.isGhost ? hoverCard.data.id : null;
+    setTravelCounts(null);
+    if (!id) return undefined;
+    const controller = new AbortController();
+    fetch(`${CONFIG.WORKER_URL}/calendar/travel?event_id=${encodeURIComponent(id)}`, {
+      headers: siteHeaders(), signal: controller.signal,
+    }).then(response => {
+      if (!response.ok) throw new Error('Could not load travel');
+      return response.json();
+    }).then(items => {
+      if (!Array.isArray(items)) return;
+      const counts = { flight: 0, hotel: 0, car: 0 };
+      items.forEach(item => {
+        if (item.status === 'booked' && Object.hasOwn(counts, item.kind)) counts[item.kind]++;
+      });
+      setTravelCounts(counts);
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [hoverCard?.type, hoverCard?.data?.id, hoverCard?.data?.isGhost]);
 
   useEffect(() => {
     onModalStateChange?.(Boolean(modal));
@@ -380,6 +403,13 @@ export default function ResourceGrid({
                 <div style={{ color: 'var(--cal-text-soft)', fontSize: 13, marginTop: 4,
                   borderTop: '0.5px solid var(--cal-border)', paddingTop: 4 }}>
                   {hoverCard.data.notes}
+                </div>
+              )}
+              {travelCounts && Object.values(travelCounts).some(Boolean) && (
+                <div style={{ display: 'flex', gap: 12, marginTop: 6, borderTop: '0.5px solid var(--cal-border)', paddingTop: 5 }}>
+                  {[['flight', '✈', 'flights'], ['hotel', '🏨', 'hotels'], ['car', '🚗', 'rental cars']].map(([kind, icon, label]) =>
+                    travelCounts[kind] > 0 && <span key={kind} aria-label={`${travelCounts[kind]} booked ${label}`}>{travelCounts[kind]}{icon}</span>
+                  )}
                 </div>
               )}
             </>
