@@ -651,6 +651,11 @@
       <button id="ap-location-close" class="server-overview-close" type="button" aria-label="Close AP location editor">&times;</button>
     </div>
     <form id="ap-location-form" class="ap-location-form">
+      <div id="ap-location-destination-row" hidden>
+        <label>Use existing location
+          <select id="ap-location-destination"></select>
+        </label>
+      </div>
       <label>Address
         <input id="ap-location-address" type="text" list="ap-address-suggestions" autocomplete="street-address" placeholder="Enter the physical address">
         <datalist id="ap-address-suggestions"></datalist>

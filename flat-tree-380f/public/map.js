@@ -171,15 +171,16 @@
     return new Promise(resolve => window.setTimeout(resolve, milliseconds));
   }
 
-  function apPinDestinations(sourceRows, editRows, coordinateFn) {
+  function apJobScope(row) {
+    return row.job_id ? `job:${row.job_id}` : `server:${row.server}`;
+  }
+
+  function apPinDestinations(sourceRows, editRows, coordinateFn, { includeAddresses = false } = {}) {
     const editedKeys = new Set(editRows.map(rowKey));
     const origin = editRows[0];
     const destinations = new Map();
     for (const row of sourceRows) {
-      const sameJob = origin.job_id
-        ? String(row.job_id) === String(origin.job_id)
-        : !row.job_id && row.server === origin.server;
-      if (!sameJob) continue;
+      if (apJobScope(row) !== apJobScope(origin)) continue;
       const isAp = Boolean(row.access_point);
       const locationId = Number(row.location_id || row.physical_location_id) || null;
       if (row.uses_job_fallback && !locationId) continue;
@@ -189,35 +190,40 @@
         longitude: row.location_longitude ?? row.physical_location_longitude,
       });
       const point = sharedPoint || (!row.uses_job_fallback && coordinateFn(row));
-      if (!point && !locationId) continue;
       const sharedSource = row.physical_location_source || row.location_source;
       const source = sharedPoint ? sharedSource : row.ap_location_source || sharedSource;
-      const estimate = row._mapFromAddress || source === 'address_geocode';
-      if (isAp && !locationId && row._mapFromAddress) continue;
+      const estimate = !point || (!sharedPoint && row._mapFromAddress) || source === 'address_geocode';
       const sharedAddress = row.location_address || row.physical_location_address;
       const address = String(
         sharedAddress || (row.access_point && Object.hasOwn(row, 'ap_address') ? row.ap_address : row.address) || ''
       ).trim();
+      if (!point && !(includeAddresses && address) && !locationId) continue;
+      if (isAp && !locationId && row._mapFromAddress && !includeAddresses) continue;
       const name = sharedName || row.name || row.access_point;
       if (!name) continue;
       const key = locationId ? `shared:${locationId}`
-        : JSON.stringify([point, cacheKey(address)]);
+        : includeAddresses && address && estimate ? `address:${cacheKey(address)}`
+          : JSON.stringify([point, cacheKey(address)]);
       if (!destinations.has(key)) {
-        destinations.set(key, { apKeys: new Set(), available: false, destination: null, priority: -1 });
+        destinations.set(key, { apKeys: new Set(), available: false, destination: null, priority: -2 });
       }
       const group = destinations.get(key);
       const apKey = rowKey(row);
       if (isAp) group.apKeys.add(apKey);
-      if (!editedKeys.has(apKey)) group.available = true;
-      if (!point || (editedKeys.has(apKey) && !sharedPoint)) continue;
+      const available = !editedKeys.has(apKey) || (includeAddresses && (locationId || address && estimate));
+      if (available) group.available = true;
+      if ((!point && !(includeAddresses && address)) || (!available && !sharedPoint)) continue;
 
       // Use the shared pin when available. Otherwise prefer a named site or a
       // saved AP pin over an address estimate.
-      const priority = sharedPoint ? 3 : !isAp ? 2 : estimate ? 0 : 1;
+      const priority = sharedPoint ? 3 : !isAp && point ? 2 : !estimate ? 1 : point ? 0 : -1;
       if (priority <= group.priority) continue;
       group.priority = priority;
+      const destinationName = locationId || !isAp ? name : includeAddresses && estimate && address
+        ? group.destination?.name || 'Saved address' : `${row.access_point} (SID ${row.server})`;
       group.destination = {
-        name: locationId || !isAp ? name : `${row.access_point} (SID ${row.server})`,
+        key,
+        name: destinationName,
         point, address, locationId, estimate,
         shared: locationId ? {
           name: sharedName || name, address, point: sharedPoint, source: sharedSource,
@@ -232,13 +238,13 @@
       .map(({ destination, apKeys }) => {
         const count = apKeys.size;
         const label = [destination.name, destination.address, `${count} AP${count === 1 ? '' : 's'}`]
-          .filter(Boolean).join(' · ');
+          .filter(Boolean).join(' \u00b7 ');
         return { ...destination, label };
       })
       .sort((a, b) => a.label.localeCompare(b.label));
   }
 
-  function bindApPinPlacement(state, map, destinations, coordinateFn) {
+  function bindApPinPlacement(state, map, destinations, coordinateFn, initialDestination = null) {
     const { editor, marker } = state;
     const controls = document.createElement('fieldset');
     controls.className = 'map-pin-placement';
@@ -260,11 +266,15 @@
     global.L.DomEvent.disableScrollPropagation(editor);
     editor.addEventListener('keydown', event => event.stopPropagation());
     const addressInput = controls.querySelector('[data-pin-address]');
+    if (state.draft?.address) addressInput.value = state.draft.address;
     const find = controls.querySelector('[data-pin-find]');
     const destinationSelect = controls.querySelector('[data-pin-destination]');
     const status = controls.querySelector('[role="status"]');
     const save = editor.querySelector('[data-map-pin-save]');
     const cancel = editor.querySelector('[data-map-pin-cancel]');
+    const updateSave = () => {
+      save.disabled = Boolean(controls.disabled || find.disabled || state.needsPlacement);
+    };
     // Keep the editing marker clear of the controls when the map first opens or snaps.
     function revealPin() {
       const bounds = editor.getBoundingClientRect();
@@ -280,15 +290,20 @@
 
     function snap(point) {
       marker.setLatLng(point);
+      state.needsPlacement = false;
       map.setView(point, Math.max(16, map.getZoom()), { animate: false });
       editor.querySelector('[data-map-pin-coordinates]').textContent = 'Drag to fine-tune, then save.';
       revealPin();
     }
 
-    async function findAddress() {
-      const address = addressInput.value.trim();
+    async function findAddress(destination = null) {
+      const address = destination?.address || addressInput.value.trim();
       if (find.disabled) return;
       if (!address) { addressInput.focus(); return; }
+      if (!destination && destinationSelect.value !== '') {
+        const selected = destinations[Number(destinationSelect.value)];
+        if (cacheKey(selected?.address) === cacheKey(address)) destination = { ...selected, estimate: true };
+      }
       const request = {};
       state.addressLookup = request;
       find.disabled = save.disabled = true;
@@ -299,24 +314,30 @@
         const point = estimate && coordinateFn(estimate);
         if (!point) throw new Error('No usable coordinates');
         const keepsLink = state.rows.every(row => cacheKey(row.address) === cacheKey(address));
-        state.placement = { address, estimate: true, ...(keepsLink ? {} : { locationId: null }) };
-        destinationSelect.value = '';
+        state.placement = destination || { address, estimate: true, ...(keepsLink ? {} : { locationId: null }) };
+        if (!destination) destinationSelect.value = '';
         snap(point);
-        status.textContent = 'Address found. Check the pin before saving.';
+        status.textContent = destination?.locationId ? 'Address found. Save pin to join this shared location.'
+          : 'Address found. Check the pin before saving.';
       } catch (_) {
         if (editor.isConnected && state.addressLookup === request) {
           status.textContent = 'Address could not be mapped. Try a fuller address or drag the pin.';
         }
       } finally {
-        if (state.addressLookup === request) find.disabled = save.disabled = false;
+        if (state.addressLookup === request) {
+          state.addressLookup = null;
+          find.disabled = false;
+          updateSave();
+        }
       }
     }
 
     function cancelLookup() {
       state.addressLookup = null;
-      find.disabled = save.disabled = false;
+      find.disabled = false;
+      updateSave();
     }
-    find.addEventListener('click', findAddress);
+    find.addEventListener('click', () => findAddress());
     addressInput.addEventListener('input', () => {
       if (state.addressLookup && find.disabled) {
         cancelLookup();
@@ -326,33 +347,49 @@
     addressInput.addEventListener('keydown', event => {
       if (event.key === 'Enter') { event.preventDefault(); findAddress(); }
     });
-    destinationSelect.addEventListener('change', () => {
-      if (destinationSelect.value === '') return;
+    function chooseDestination(destination) {
       cancelLookup();
-      const destination = destinations[Number(destinationSelect.value)];
-      state.placement = destination;
       addressInput.value = destination.address;
+      state.placement = destination;
+      if (!destination.point) {
+        state.needsPlacement = true;
+        findAddress(destination);
+        return;
+      }
       snap(destination.point);
+      updateSave();
       status.textContent = destination.locationId
         ? 'Save pin to join this shared location.'
         : 'Save pin to use this location.';
+    }
+    destinationSelect.addEventListener('change', () => {
+      if (destinationSelect.value !== '') chooseDestination(destinations[Number(destinationSelect.value)]);
     });
     marker.on('dragstart', () => {
       cancelLookup();
       state.dragged = true;
+      state.needsPlacement = false;
       if (state.placement) state.placement = { ...state.placement, estimate: false };
       status.textContent = '';
+      updateSave();
     });
+    updateSave();
     revealPin();
+    if (initialDestination) {
+      const index = destinations.findIndex(destination => destination.key === initialDestination.key);
+      if (index !== -1) destinationSelect.value = String(index);
+      chooseDestination(initialDestination);
+    }
     return disabled => {
-      controls.disabled = save.disabled = cancel.disabled = disabled;
+      controls.disabled = cancel.disabled = disabled;
+      updateSave();
       if (disabled) marker.dragging.disable();
       else marker.dragging.enable();
     };
   }
 
   async function persistApPin(state) {
-    const { rows, marker, placement } = state;
+    const { rows, marker, placement, draft } = state;
     const point = marker.getLatLng().wrap();
     const initialEstimate = !state.dragged && rows.every(row => {
       const original = coordinate(row);
@@ -367,7 +404,7 @@
       location_source: (placement?.estimate ?? initialEstimate) ? 'address_geocode' : 'manual',
     };
     const addresses = rows.map(row => placement ? placement.address
-      : (Object.hasOwn(row, 'ap_address') ? row.ap_address || '' : row.address || ''));
+      : draft?.address ?? (Object.hasOwn(row, 'ap_address') ? row.ap_address || '' : row.address || ''));
     const response = await fetch(`${CONFIG.WORKER_URL}/ap-locations/batch`, {
       method: 'POST',
       headers: { ...(typeof global.siteApiHeaders === 'function' ? global.siteApiHeaders() : {}), 'Content-Type': 'application/json' },
@@ -375,7 +412,8 @@
         ...(placement && Object.hasOwn(placement, 'locationId') ? { location_id: placement.locationId } : {}),
         locations: rows.map((row, index) => ({
           server: row.server, access_point: row.access_point,
-          address: addresses[index], floor: row.floor || '', room: row.room || '', notes: row.notes || '',
+          address: addresses[index], floor: draft?.floor ?? (row.floor || ''),
+          room: draft?.room ?? (row.room || ''), notes: draft?.notes ?? (row.notes || ''),
           ...pin,
         })),
       }),
@@ -388,6 +426,10 @@
     const placement = state.placement;
     state.rows.forEach((row, index) => {
       const address = addresses[index];
+      if (state.draft) {
+        const { floor, room, notes } = state.draft;
+        Object.assign(row, { floor, room, notes });
+      }
       Object.assign(row, pin, {
         ap_address: address,
         ap_location_source: pin.location_source,
@@ -411,7 +453,7 @@
         }
         row.name = row.physical_location_name || row.access_point;
       }
-      if (placement) row.address = placement.shared?.address || address;
+      if (placement || state.draft) row.address = row.location_address || address;
     });
   }
 
@@ -1533,6 +1575,9 @@
     let refreshPromise = null;
     let geocodePromise = null;
     let addressPreviewPending = false;
+    const selectedApKeys = new Set();
+    const jobDestinations = new Map();
+    const batchLimit = 250;
 
     function setStatus(message) { if (status) status.textContent = message; }
 
@@ -1670,7 +1715,7 @@
     }
 
     async function savePin() {
-      if (!editState) return;
+      if (!editState || editState.editor.querySelector('[data-map-pin-save]').disabled) return;
       const state = editState;
       const { rows: editRows, editor, onSaved } = state;
       const saveButton = editor.querySelector('[data-map-pin-save]');
@@ -1695,7 +1740,36 @@
       else options.onApPinsSaved?.(editRows);
     }
 
-    function beginPinEdit(rowsToMove, { initialPoint = null, mode = 'move', onSaved = null } = {}) {
+    function calibrationDestinations(editRows, fallbackAddress = '') {
+      const origin = editRows[0];
+      const mainAddress = fallbackAddress || options.mainSiteAddress?.(origin.server) || '';
+      const sites = jobDestinations.get(String(origin.job_id)) || [];
+      const hasMainSite = sites.some(site => site.location_role === 'main_site' &&
+        cacheKey(site.physical_location_address || site.address) === cacheKey(mainAddress));
+      const mainSite = mainAddress && !hasMainSite && {
+        name: 'Main site', address: mainAddress, job_id: origin.job_id, server: origin.server,
+      };
+      return apPinDestinations([...sites, ...(mainSite ? [mainSite] : []), ...rows], editRows, coordinate, { includeAddresses: true });
+    }
+
+    async function loadJobDestinations(row) {
+      if (!row.job_id || jobDestinations.has(String(row.job_id))) return;
+      try {
+        const headers = typeof global.siteApiHeaders === 'function' ? global.siteApiHeaders() : {};
+        const response = await fetch(`${CONFIG.WORKER_URL}/job-locations?job_id=${encodeURIComponent(row.job_id)}`, { headers });
+        if (!response.ok) return;
+        const sites = await response.json();
+        if (!Array.isArray(sites)) return;
+        jobDestinations.set(String(row.job_id), sites.map(site => ({
+          ...site,
+          job_id: row.job_id,
+          name: site.name || (site.location_role === 'main_site' ? 'Main site' : 'Offsite'),
+        })));
+      } catch (_) { /* AP pins and saved addresses remain available */ }
+    }
+
+    function beginPinEdit(rowsToMove, { initialPoint = null, mode = 'move', onSaved = null,
+      needsPlacement = false, initialDestination = null, fallbackAddress = '', draft = null } = {}) {
       const editRows = Array.isArray(rowsToMove) ? rowsToMove : [rowsToMove];
       const point = validPoint(initialPoint) || coordinate(editRows[0]);
       if (!point) {
@@ -1703,6 +1777,8 @@
         return;
       }
       closePinEditor();
+      closeLocationEditor();
+      map.closePopup();
       const marker = global.L.marker(point, { draggable: true, autoPan: true }).addTo(map);
       const editor = document.createElement('div');
       editor.className = 'map-pin-editor';
@@ -1712,34 +1788,39 @@
         <span data-map-pin-coordinates>Drag the pin to the actual location.</span>
         <div><button type="button" data-map-pin-cancel>Cancel</button><button type="button" class="primary" data-map-pin-save>Save pin</button></div>`;
       container.appendChild(editor);
-      editState = { rows: editRows, marker, editor, onSaved };
-      editState.setSaving = bindApPinPlacement(editState, map, apPinDestinations(rows, editRows, coordinate), coordinate);
+      editState = { rows: editRows, marker, editor, onSaved, draft, needsPlacement };
       const coordinates = editor.querySelector('[data-map-pin-coordinates]');
+      if (mode === 'pick') {
+        coordinates.textContent = needsPlacement ? 'Choose a location, find an address, or drag the pin.'
+          : 'Drag the pin to fine-tune, then save.';
+      }
+      editState.setSaving = bindApPinPlacement(editState, map, calibrationDestinations(editRows, fallbackAddress), coordinate, initialDestination);
       marker.on('drag', event => {
         const current = event.target.getLatLng();
         coordinates.textContent = `${current.lat.toFixed(6)}, ${current.lng.toFixed(6)}`;
       });
-      editor.querySelector('[data-map-pin-cancel]')?.addEventListener('click', closePinEditor);
-      editor.querySelector('[data-map-pin-save]')?.addEventListener('click', savePin);
-      if (mode === 'pick') {
-        editor.querySelector('[data-map-pin-coordinates]').textContent = 'Drag the pin to the precise AP location, then save.';
-      }
-      marker.bindTooltip('Drag to move this AP pin', { permanent: true, direction: 'top', offset: [0, -8] }).openTooltip();
-      setStatus(`Moving ${editRows.length} AP${editRows.length === 1 ? '' : 's'} at one location`);
+      editor.querySelector('[data-map-pin-cancel]').addEventListener('click', closePinEditor);
+      editor.querySelector('[data-map-pin-save]').addEventListener('click', savePin);
+      marker.bindTooltip(editRows.length === 1 ? 'Drag to move this AP pin' : `Drag to place all ${editRows.length} APs`,
+        { permanent: true, direction: 'top', offset: [0, -8] }).openTooltip();
+      setStatus(`${mode === 'pick' ? 'Placing' : 'Moving'} ${editRows.length} AP${editRows.length === 1 ? '' : 's'} at one location`);
+      if (mode === 'pick') container.scrollIntoView({ block: 'nearest' });
     }
 
-    async function pickApLocation({ server, accessPoint, initialPoint = null, fallbackAddress = '', preferFallback = false, onSaved = null } = {}) {
+    async function pickApLocation({ server, accessPoint, initialPoint = null, fallbackAddress = '', preferFallback = false,
+      initialDestination = null, draft = null, onSaved = null } = {}) {
       if (refreshPromise) await refreshPromise;
       else if (!rows.length) await refresh();
-      const target = rows.find(row => String(row.server) === String(server)
-        && String(row.access_point) === String(accessPoint));
+      const key = rowKey({ server, access_point: accessPoint });
+      const target = rows.find(row => rowKey(row) === key);
       if (!target) {
         setStatus(`AP ${accessPoint || ''} could not be found on the map.`.trim());
         return;
       }
 
-      let point = validPoint(initialPoint) || (preferFallback ? null : coordinate(target));
-      if (!point && String(fallbackAddress || '').trim()) {
+      await loadJobDestinations(target);
+      let point = validPoint(initialPoint) || validPoint(initialDestination?.point) || (preferFallback ? null : coordinate(target));
+      if (!point && !initialDestination && String(fallbackAddress || '').trim()) {
         setStatus('Finding the main site address on the mapâ€¦');
         try {
           const result = await geocode(fallbackAddress);
@@ -1748,9 +1829,31 @@
           // Fall back to the map's current view if geocoding is unavailable.
         }
       }
-      point ||= coordinate(target) || validPoint(map.getCenter()) || DEFAULT_CENTER;
-      map.setView(point, Math.max(map.getZoom(), initialPoint ? 16 : 14), { animate: false });
-      beginPinEdit(target, { initialPoint: point, mode: 'pick', onSaved });
+      if (refreshPromise) await refreshPromise;
+      const current = rows.find(row => rowKey(row) === key);
+      if (!container.isConnected || !current) return;
+      point ||= coordinate(current);
+      if (point && !initialDestination) map.setView(point, Math.max(map.getZoom(), initialPoint ? 16 : 14), { animate: false });
+      beginPinEdit(current, {
+        initialPoint: point || map.getCenter(), mode: 'pick', needsPlacement: !point,
+        initialDestination, draft, fallbackAddress, onSaved,
+      });
+    }
+
+    function updateApSelection(selectable) {
+      const selected = [...selectedApKeys].map(key => selectable.get(key));
+      const scope = selected.length ? apJobScope(selected[0]) : null;
+      const button = list.querySelector('[data-map-place-selected]');
+      if (!button) return;
+      button.disabled = selected.length === 0;
+      button.textContent = selected.length ? `Place ${selected.length} selected AP${selected.length === 1 ? '' : 's'}` : 'Place selected APs';
+      list.querySelectorAll('[data-map-select-ap]').forEach(input => {
+        input.checked = selectedApKeys.has(input.value);
+        input.disabled = !input.checked && (selected.length >= batchLimit ||
+          Boolean(scope && apJobScope(selectable.get(input.value)) !== scope));
+      });
+      list.querySelector('[data-map-ap-selection-status]').textContent = selected.length === batchLimit
+        ? `Select up to ${batchLimit} APs at a time.` : 'Select APs from one job to place them together.';
     }
 
     function renderList() {
@@ -1760,6 +1863,15 @@
       const noAddress = rows.filter(row => !coordinate(row) && !String(row.address || '').trim());
       const unmapped = rows.filter(row => !coordinate(row));
       const saved = rows.filter(hasSavedLocation);
+      const selectable = new Map(unmapped.filter(row => {
+        const name = String(row.access_point || '').trim();
+        return row.server && name && !/^no access point$/i.test(name);
+      }).map(row => [encodeURIComponent(rowKey(row)), row]));
+      for (const key of selectedApKeys) {
+        if (!selectable.has(key)) selectedApKeys.delete(key);
+      }
+      if (new Set([...selectedApKeys].map(key => apJobScope(selectable.get(key)))).size > 1) selectedApKeys.clear();
+      const scrollTop = list.querySelector('.map-unmapped-list')?.scrollTop || 0;
       list.innerHTML = `<div class="map-summary">
         <span><strong>${rows.length}</strong> AP groups</span>
         <span><strong>${saved.length}</strong> saved locations</span>
@@ -1767,27 +1879,67 @@
         <span><strong>${missing.length}</strong> awaiting address lookup</span>
         ${noAddress.length ? `<span><strong>${noAddress.length}</strong> missing address</span>` : ''}
         <span><strong>${unmapped.length}</strong> without a map pin</span>
-      </div>${unmapped.length ? `<div class="map-unmapped-list"><strong>APs without a map pin</strong>${unmapped.map(row => {
+      </div>${unmapped.length ? `<div class="map-unmapped-heading"><strong>APs without a map pin</strong>
+        ${selectable.size ? `<div><span data-map-ap-selection-status role="status"></span>
+          <button type="button" data-map-place-selected>Place selected APs</button></div>` : ''}
+      </div><div class="map-unmapped-list">${unmapped.map(row => {
         const accessPoint = String(row.access_point || '').trim();
-        const editable = accessPoint && !/^no access point$/i.test(accessPoint);
+        const key = encodeURIComponent(rowKey(row));
+        const editable = selectable.has(key);
         return `<div class="map-unmapped-row">
+          ${editable ? `<input type="checkbox" data-map-select-ap value="${escapeHtml(key)}" aria-label="Select ${escapeHtml(accessPoint)} on SID ${escapeHtml(row.server)}">` : ''}
           <div class="map-unmapped-main">
             <strong>${escapeHtml(row.server)} · ${escapeHtml(accessPoint || 'No access point')}</strong>
             <span>${escapeHtml(String(row.address || '').trim() || 'No address entered')}</span>
             <span class="map-unmapped-meta">${Number(row.sensor_count) || 0} sensors · ${Number(row.remaining) || 0} remaining</span>
           </div>
           ${editable
-            ? `<button type="button" data-map-edit-ap="${escapeHtml(encodeURIComponent(rowKey(row)))}">Edit AP location</button>`
+            ? `<button type="button" data-map-edit-ap="${escapeHtml(key)}">Edit AP location</button>`
             : '<span class="map-unmapped-meta">No AP data</span>'}
         </div>`;
       }).join('')}</div>` : '<div class="map-unmapped-list"><strong>All AP groups have map pins.</strong></div>'}`;
+      list.querySelector('.map-unmapped-list').scrollTop = scrollTop;
+      updateApSelection(selectable);
+      list.querySelectorAll('[data-map-select-ap]').forEach(input => {
+        input.addEventListener('change', () => {
+          if (input.checked) selectedApKeys.add(input.value);
+          else selectedApKeys.delete(input.value);
+          updateApSelection(selectable);
+        });
+      });
+      list.querySelector('[data-map-place-selected]')?.addEventListener('click', async event => {
+        const button = event.currentTarget;
+        const selected = [...selectedApKeys].map(key => selectable.get(key));
+        if (!selected.length) return;
+        button.disabled = true;
+        await loadJobDestinations(selected[0]);
+        if (refreshPromise) await refreshPromise;
+        if (button.isConnected) updateApSelection(selectable);
+        const current = new Map(rows.map(row => [rowKey(row), row]));
+        const targets = selected.map(row => current.get(rowKey(row)));
+        if (!container.isConnected || !targets.length || targets.length > batchLimit) return;
+        if (selected.length !== selectedApKeys.size ||
+          selected.some(row => !selectedApKeys.has(encodeURIComponent(rowKey(row)))) ||
+          targets.some(row => !row || coordinate(row) || apJobScope(row) !== apJobScope(targets[0]))) {
+          setStatus('The AP list changed. Review the selected APs and try again.');
+          return;
+        }
+        beginPinEdit(targets, { initialPoint: map.getCenter(), mode: 'pick', needsPlacement: true });
+      });
       list.querySelectorAll('[data-map-edit-ap]').forEach(button => {
-        button.addEventListener('click', event => {
+        button.addEventListener('click', async event => {
           event.preventDefault();
           event.stopPropagation();
           const encodedKey = button.getAttribute('data-map-edit-ap') || '';
-          const row = rows.find(candidate => encodeURIComponent(rowKey(candidate)) === encodedKey);
-          if (row && typeof options.onEditAp === 'function') options.onEditAp(row);
+          const row = selectable.get(encodedKey);
+          if (!row || typeof options.onEditAp !== 'function') return;
+          button.disabled = true;
+          try {
+            await loadJobDestinations(row);
+            if (container.isConnected) await options.onEditAp(row, calibrationDestinations([row]));
+          } finally {
+            button.disabled = false;
+          }
         });
       });
     }
@@ -1944,6 +2096,7 @@
           locationRecords = Array.isArray(locationPayload) ? locationPayload : [];
         }
         const payload = await response.json();
+        jobDestinations.clear();
         rows = Array.isArray(payload) ? payload : (payload.rows || []);
         rows.forEach(row => {
           if (coordinate(row)) return;
@@ -1969,6 +2122,7 @@
 
     async function refresh() {
       if (refreshPromise) return refreshPromise;
+      if (editState || locationEditState) return;
       const operation = refreshData();
       refreshPromise = operation;
       try {

@@ -935,6 +935,7 @@ body.server-overview-open { overflow: hidden; }
 }
 
 .ap-location-form input,
+.ap-location-form select,
 .ap-location-form textarea {
   width: 100%;
   box-sizing: border-box;
@@ -948,6 +949,7 @@ body.server-overview-open { overflow: hidden; }
 }
 
 .ap-location-form input:focus,
+.ap-location-form select:focus,
 .ap-location-form textarea:focus { border-color: var(--accent-blue); }
 
 .ap-location-form-grid {
@@ -2396,10 +2398,12 @@ table.summary tr:hover td { background: var(--bg-row-hover); }
 .calibration-map-panel .map-details { padding:12px 18px 4px; }
 .calibration-map-panel .map-summary { display:flex; flex-wrap:wrap; gap:8px 18px; color:var(--text-muted); font-size:12px; }
 .calibration-map-panel .map-summary strong { color:var(--text-primary); }
-.calibration-map-panel .map-unmapped-list { display:flex; flex-direction:column; gap:4px; margin-top:12px; max-height:360px; overflow:auto; color:var(--text-muted); font-size:11px; }
+.calibration-map-panel .map-unmapped-heading { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-top:12px; font-size:11px; }
+.calibration-map-panel .map-unmapped-heading > div { display:flex; align-items:center; flex-wrap:wrap; gap:8px; color:var(--text-muted); }
+.calibration-map-panel .map-unmapped-list { display:flex; flex-direction:column; gap:4px; margin-top:4px; max-height:360px; overflow:auto; color:var(--text-muted); font-size:11px; }
 .calibration-map-panel .map-unmapped-list strong { color:var(--text-primary); }
 .calibration-map-panel .map-unmapped-row { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:7px 0; border-top:1px solid var(--border); }
-.calibration-map-panel .map-unmapped-main { display:flex; min-width:0; flex-direction:column; gap:2px; }
+.calibration-map-panel .map-unmapped-main { display:flex; flex:1; min-width:0; flex-direction:column; gap:2px; }
 .calibration-map-panel .map-unmapped-main > span { overflow-wrap:anywhere; }
 .calibration-map-panel .map-unmapped-meta { color:var(--text-muted); }
 .calibration-map-panel .map-unmapped-row button { flex:0 0 auto; white-space:nowrap; }

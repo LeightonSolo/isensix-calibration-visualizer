@@ -1072,11 +1072,12 @@ function populateApAddressSuggestions() {
   datalist.innerHTML = addresses.map(address => `<option value="${escapeHtml(address)}"></option>`).join('');
 }
 
-function openApLocationEditor(server, accessPoint) {
+function openApLocationEditor(server, accessPoint, destinations = []) {
   const location = apLocationsByServer[server]?.[accessPoint] || {};
   activeApLocationEdit = {
     server,
     accessPoint,
+    destinations,
     location: location.latitude != null && location.longitude != null
       ? {
         latitude: location.latitude,
@@ -1092,6 +1093,11 @@ function openApLocationEditor(server, accessPoint) {
   document.getElementById('ap-location-floor').value = location.floor || '';
   document.getElementById('ap-location-room').value = location.room || '';
   document.getElementById('ap-location-notes').value = location.notes || '';
+  const destinationSelect = document.getElementById('ap-location-destination');
+  destinationSelect.replaceChildren(new Option('Choose a location to place the pin', ''),
+    ...destinations.map((destination, index) => new Option(destination.label, String(index))));
+  document.getElementById('ap-location-destination-row').hidden = !destinations.length;
+  document.getElementById('ap-use-current-location').disabled = false;
   updateMainSiteAddressAction(server);
   document.getElementById('ap-current-location-status').textContent = location.latitude != null && location.longitude != null
     ? `Location captured${location.location_accuracy_m ? ` ±${Math.round(location.location_accuracy_m)} m` : ''}.`
@@ -1234,18 +1240,21 @@ async function useMainSiteAddress() {
   document.getElementById('ap-main-address-status').textContent = 'Main site address copied from Job Info.';
 }
 
-async function openApLocationMap(initialPoint = null) {
+async function openApLocationMap(initialPoint = null, initialDestination = null) {
   if (!activeApLocationEdit) return;
   const { server, accessPoint } = activeApLocationEdit;
+  const draft = readApLocationFields();
   let fallbackAddress = getMainSiteAddressForServer(server);
   const openPicker = point => {
-    switchTab('map');
+    if (currentTab !== 'map') switchTab('map');
     window.setTimeout(async () => {
       if (!calibrationMapController?.pickApLocation) return;
       await calibrationMapController.pickApLocation({
         server,
         accessPoint,
         initialPoint: point,
+        initialDestination,
+        draft,
         fallbackAddress,
         preferFallback: true,
         onSaved: async () => {
@@ -1259,11 +1268,16 @@ async function openApLocationMap(initialPoint = null) {
 
   closeApLocationEditor();
   if (activeServerOverview) closeServerOverview();
-  if (!fallbackAddress && !jobInfoLoaded) {
+  if (!initialDestination && !fallbackAddress && !jobInfoLoaded) {
     await loadJobInfo();
     fallbackAddress = getMainSiteAddressForServer(server);
   }
   openPicker(initialPoint);
+}
+
+function readApLocationFields() {
+  return Object.fromEntries(['address', 'floor', 'room', 'notes'].map(field =>
+    [field, document.getElementById(`ap-location-${field}`).value.trim()]));
 }
 
 function captureCurrentLocation() {
@@ -1317,10 +1331,7 @@ async function submitApLocationEditor(event) {
   submit.disabled = true;
   try {
     await saveApLocation(server, accessPoint, {
-      address: document.getElementById('ap-location-address').value.trim(),
-      floor: document.getElementById('ap-location-floor').value.trim(),
-      room: document.getElementById('ap-location-room').value.trim(),
-      notes: document.getElementById('ap-location-notes').value.trim(),
+      ...readApLocationFields(),
       ...(activeApLocationEdit.location || {}),
     });
     closeApLocationEditor();
@@ -4757,15 +4768,16 @@ function mountCalibrationMap() {
     refresh: 'calibration-map-refresh',
     geocode: 'calibration-map-geocode',
     jobName: jobInfo.job_name || currentCustomer || '',
+    mainSiteAddress: getMainSiteAddressForServer,
     dataUrl: `${CONFIG.WORKER_URL}/map/ap-locations${serverQuery}`,
     onApPinsSaved: rows => Promise.all([...new Set(rows.map(row => String(row.server)))].map(loadApLocations)),
     onViewSensors: historicalRunId ? null : openMapSensorDetails,
-    onEditAp: async row => {
+    onEditAp: async (row, destinations) => {
       const server = String(row.server || '').trim();
       const accessPoint = String(row.access_point || '').trim();
       if (!server || !accessPoint || /^no access point$/i.test(accessPoint)) return;
       await loadApLocations(server);
-      openApLocationEditor(server, accessPoint);
+      openApLocationEditor(server, accessPoint, destinations);
     },
   });
   calibrationMapKey = key;
@@ -5192,6 +5204,11 @@ document.getElementById('ap-location-form')?.addEventListener('submit', submitAp
 document.getElementById('ap-use-main-site-address')?.addEventListener('click', useMainSiteAddress);
 document.getElementById('ap-use-current-location')?.addEventListener('click', captureCurrentLocation);
 document.getElementById('ap-pick-on-map')?.addEventListener('click', pickApLocationOnMap);
+document.getElementById('ap-location-destination')?.addEventListener('change', event => {
+  if (event.target.value === '') return;
+  const destination = activeApLocationEdit?.destinations[Number(event.target.value)];
+  if (destination) openApLocationMap(null, destination);
+});
 document.getElementById('ap-clear-current-location')?.addEventListener('click', clearCurrentLocation);
 apLocationModal?.addEventListener('click', event => {
   if (event.target === apLocationModal) closeApLocationEditor();
