@@ -418,6 +418,7 @@ button.active:hover {
 
 /* ─── Inputs & buttons ─────────────────────────────────── */
 input[type="text"],
+input[data-sensor-detail-search],
 input[type="number"],
 select {
   background: var(--bg-input);
@@ -431,6 +432,7 @@ select {
   transition: border-color 0.15s;
 }
 input[type="text"]:focus,
+input[data-sensor-detail-search]:focus,
 input[type="number"]:focus,
 select:focus { border-color: var(--accent-blue); }
 select option { background: var(--bg-input); }
@@ -1498,7 +1500,8 @@ body.server-overview-open { overflow: hidden; }
   width: 220px;
   max-width: 34vw;
 }
-#search-input.search-active {
+#search-input.search-active,
+input[data-sensor-detail-search].search-active {
   border-color: var(--accent-orange);
   box-shadow: 0 0 0 1px var(--accent-orange);
 }
@@ -2266,6 +2269,36 @@ table.summary tr:hover td { background: var(--bg-row-hover); }
   margin: 0;
 }
 
+.sensor-detail-search-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.sensor-detail-search-bar input {
+  width: min(100%, 260px);
+}
+
+.sensor-detail-search-count { font-size: 12px; }
+.sensor-detail-search-slot:empty { display: none; }
+.sensor-detail-search-slot .sensor-detail-search-bar {
+  padding: 0;
+  border: 0;
+  flex-wrap: nowrap;
+}
+.sensor-detail-search-slot input { width: clamp(130px, 19vw, 220px); }
+.sensor-detail-search-slot .sensor-detail-search-count { white-space: nowrap; }
+.sensor-detail-search-slot .sensor-detail-search-count:empty { display: none; }
+.zone-detail-dialog > .server-overview-heading,
+.type-detail-dialog > .server-overview-heading { flex-wrap: wrap; }
+.zone-detail-dialog .server-overview-heading-actions,
+.type-detail-dialog .server-overview-heading-actions { flex-wrap: wrap; }
+.sensor-detail-table tr[hidden],
+[data-sensor-detail-no-matches][hidden] { display: none; }
+
 .job-info-map-panel { padding: 0; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-md); }
 .job-info-map-panel .map-panel-heading { display:flex; align-items:flex-start; justify-content:space-between; gap:16px; padding:16px 18px 12px; border-bottom:1px solid var(--border); }
 .job-info-map-panel .map-panel-heading h2 { margin:0; font-size:16px; }
@@ -2293,10 +2326,10 @@ table.summary tr:hover td { background: var(--bg-row-hover); }
 .map-ap-summary-count { color:var(--text-muted); font-size:11px; white-space:nowrap; }
 .map-ap-detail-body { padding:5px 5px 2px 17px; line-height:1.35; }
 .map-ap-sensor-toggle { padding:0; border:0; background:transparent; color:var(--accent-light-blue); font:inherit; text-decoration:underline; text-underline-offset:2px; }
-.map-ap-sensor-list { max-height:9rem; margin-top:6px; padding:5px 7px; overflow:auto; overscroll-behavior:contain; border:1px solid var(--border); border-radius:4px; overflow-wrap:anywhere; }
-.map-ap-sensor-list ul { margin:0; padding:0; list-style:none; }
-.map-ap-sensor-list li + li { margin-top:4px; padding-top:4px; border-top:1px solid var(--border); }
-.map-ap-sensor-list li span { display:block; }
+.map-location-sensor-link { align-self:flex-start; font-weight:700; text-align:left; }
+.map-sensor-details-open .zone-detail-modal-body { min-height:0; overflow:auto; }
+.map-sensor-details-open .zone-details-table-wrap { max-height:min(70dvh, 760px); }
+.map-sensor-details-open .zone-details-table-wrap .rt-wrap { overflow:visible; max-height:none; }
 .map-server-link { color:var(--accent-light-blue); text-decoration:underline; text-underline-offset:2px; }
 .map-sensor-tooltip { border:1px solid #477db4; background:#173451; color:#fff; font-weight:600; }
 .map-marker-count { padding:0 !important; border:0 !important; background:transparent !important; box-shadow:none !important; color:#fff !important; font-size:11px; font-weight:700; line-height:1; pointer-events:none; text-shadow:0 1px 2px rgba(0,0,0,.95); white-space:nowrap; }

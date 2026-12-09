@@ -610,12 +610,13 @@
   <section class="server-overview-dialog zone-detail-dialog" role="dialog" aria-modal="true" aria-labelledby="zone-detail-title">
     <div class="server-overview-heading">
       <div>
-        <div class="server-overview-eyebrow">Zones</div>
+        <div id="zone-detail-kind" class="server-overview-eyebrow">Zones</div>
         <h2 id="zone-detail-title">Zone details</h2>
       </div>
       <div class="server-overview-heading-actions">
+        <div class="sensor-detail-search-slot" data-sensor-detail-search-slot></div>
         <button id="zone-hide-calibrated" class="breakdown-toggle" type="button" aria-pressed="false" onclick="toggleHideCalibrated()">Hide calibrated</button>
-        <button id="zone-detail-close" class="server-overview-close" type="button" aria-label="Close zone details">&times;</button>
+        <button id="zone-detail-close" class="server-overview-close" type="button" aria-label="Close sensor details">&times;</button>
       </div>
     </div>
     <div id="zone-detail-body" class="zone-detail-modal-body"></div>
@@ -630,6 +631,7 @@
         <h2 id="type-detail-title">Type details</h2>
       </div>
       <div class="server-overview-heading-actions">
+        <div class="sensor-detail-search-slot" data-sensor-detail-search-slot></div>
         <button id="type-hide-calibrated" class="breakdown-toggle" type="button" aria-pressed="false" onclick="toggleHideCalibrated()">Hide calibrated</button>
         <button id="type-detail-close" class="server-overview-close" type="button" aria-label="Close type details">&times;</button>
       </div>

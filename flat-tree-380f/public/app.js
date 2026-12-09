@@ -39,6 +39,7 @@ let activeTypeDetails = null;
 let activeServerTypeDetails = null;
 let activeApDetails = null;
 let activeApServer = null;
+let activeMapSensorDetails = null;
 let activeServerApDetails = null;
 let serverOverviewDetailScrollTop = null;
 let apLocationsByServer = {};
@@ -49,6 +50,7 @@ const detailSorts = {
   zone: { key: null, dir: 1 },
   type: { key: null, dir: 1 },
   ap: { key: null, dir: 1 },
+  'map-sensors': { key: null, dir: 1 },
 };
 let hideCalibrated = false;
 const historicalRunId = new URLSearchParams(window.location.search).get('run_id');
@@ -189,8 +191,46 @@ function autoFitSensorTableColumns(table) {
   table.style.width = `${widths.reduce((total, width) => total + width, 0)}px`;
 }
 
-function setTableContent(container, markup) {
+function replaceTableMarkup(container, markup, preserveSearch = true) {
+  const searchSlot = container.classList.contains('zone-detail-modal-body')
+    ? container.previousElementSibling?.querySelector('[data-sensor-detail-search-slot]')
+    : null;
+  const searchRoot = searchSlot || container;
+  const searches = new Map();
+  if (preserveSearch) {
+    searchRoot.querySelectorAll('[data-sensor-detail-search]').forEach(input => {
+      searches.set(input.dataset.sensorDetailSearch, {
+        value: input.value,
+        focused: input === document.activeElement,
+        start: input.selectionStart,
+        end: input.selectionEnd,
+      });
+    });
+  }
   container.innerHTML = markup;
+  if (searchSlot) {
+    const toolbar = container.querySelector('.sensor-detail-search-bar');
+    searchSlot.replaceChildren();
+    if (toolbar) {
+      toolbar.querySelector('[data-sensor-detail-search]').dataset.sensorDetailTarget = container.id;
+      searchSlot.append(toolbar);
+    }
+  }
+  if (!searches.size) return;
+  searchRoot.querySelectorAll('[data-sensor-detail-search]').forEach(input => {
+    const previous = searches.get(input.dataset.sensorDetailSearch);
+    if (!previous) return;
+    input.value = previous.value;
+    filterSensorDetailRows(input);
+    if (previous.focused) {
+      input.focus({ preventScroll: true });
+      input.setSelectionRange(previous.start, previous.end);
+    }
+  });
+}
+
+function setTableContent(container, markup, { preserveSearch = true } = {}) {
+  replaceTableMarkup(container, markup, preserveSearch);
   restoreTableColumnWidths(container);
   container.querySelectorAll('table.rt td').forEach(cell => {
     if (cell.title) return;
@@ -301,6 +341,7 @@ function getDisabledCalibrationTooltip(count) {
 const CURRENT_YEAR = new Date().getFullYear();
 
 function isExcepted(s) {
+  if (s.map_excepted !== undefined) return Boolean(s.map_excepted);
   if (historicalRunId && s.exception_reason) return true;
   return allExceptions.some(e =>
     e.sensor_id === String(s.sensor_id) &&
@@ -310,6 +351,7 @@ function isExcepted(s) {
 }
 
 function wasExceptedLastYear(s) {
+  if (s.map_previously_excepted !== undefined) return Boolean(s.map_previously_excepted);
   return allExceptions.some(e =>
     e.sensor_id === String(s.sensor_id) &&
     e.server === s.server &&
@@ -801,11 +843,18 @@ function breakdownToggleHtml(id = '') {
 function updateBreakdownToggle(id) {
   const button = document.getElementById(id);
   if (!button) return;
-  button.textContent = hideCalibrated ? 'Show calibrated' : 'Hide calibrated';
-  button.setAttribute('aria-pressed', String(hideCalibrated));
+  const hidden = id === 'zone-hide-calibrated' && activeMapSensorDetails
+    ? activeMapSensorDetails.hideCalibrated : hideCalibrated;
+  button.textContent = hidden ? 'Show calibrated' : 'Hide calibrated';
+  button.setAttribute('aria-pressed', String(hidden));
 }
 
 function toggleHideCalibrated() {
+  if (activeMapSensorDetails) {
+    activeMapSensorDetails.hideCalibrated = !activeMapSensorDetails.hideCalibrated;
+    renderMapSensorDetails();
+    return;
+  }
   hideCalibrated = !hideCalibrated;
   renderTable();
   refreshDetailViews();
@@ -1347,7 +1396,7 @@ function renderServerOverview(server) {
     serverToggle.textContent = hideCalibrated ? 'Show calibrated' : 'Hide calibrated';
     serverToggle.setAttribute('aria-pressed', String(hideCalibrated));
   }
-  body.innerHTML = `
+  replaceTableMarkup(body, `
     <div class="server-overview-meta">
       <span><strong>${escapeHtml(meta.customer || 'Customer not assigned')}</strong></span>
       <span>Version <strong>${escapeHtml(meta.version || 'Unknown')}</strong></span>
@@ -1377,7 +1426,7 @@ function renderServerOverview(server) {
         { label: 'Fail', key: 'failures', render: row => row.failures ? `<span class="fail-val">${row.failures}</span>` : '0' },
       ], 'No enabled sensors have zone information.', 'overview-breakdown overview-zone-breakdown',
         row => row.remaining === 0 ? 'overview-done-row' : '',
-        activeServerZoneDetails ? buildZoneDetailsContent(activeServerZoneDetails, getBreakdownSensors(all), 'zone') : '')}
+        activeServerZoneDetails ? buildZoneDetailsContent(activeServerZoneDetails, getBreakdownSensors(all), 'zone', server) : '')}
 
       ${buildServerOverviewTable('types', 'Type breakdown', types, [
         { label: 'Type', key: 'label', render: row => `<button type="button" class="type-detail-trigger" data-server-type-detail="${escapeHtml(row.label)}" title="Show sensors of type ${escapeHtml(row.label)}"><span>${escapeHtml(row.label)}</span></button>` },
@@ -1388,7 +1437,7 @@ function renderServerOverview(server) {
         { label: 'Fail', key: 'failures', render: row => row.failures ? `<span class="fail-val">${row.failures}</span>` : '0' },
       ], 'No enabled sensors have type information.', 'overview-breakdown overview-type-breakdown',
         row => row.remaining === 0 ? 'overview-done-row' : '',
-        activeServerTypeDetails ? buildTypeDetailsContent(activeServerTypeDetails, getBreakdownSensors(all), 'type') : '')}
+        activeServerTypeDetails ? buildTypeDetailsContent(activeServerTypeDetails, getBreakdownSensors(all), 'type', server) : '')}
 
       ${buildServerOverviewTable('calibrated', `Calibrated in the last ${CONFIG.ROLLING_DAYS} days`, calibrated, [
         { label: 'CP Addr', render: sensor => `<span class="mono">${escapeHtml(sensor.cp_address || '—')}</span>` },
@@ -1428,7 +1477,7 @@ function renderServerOverview(server) {
       ], `No exceptions logged for ${CURRENT_YEAR}.`, 'overview-exceptions') : ''}
       ${apBreakdown}
       ${activeServerApDetails ? buildApDetailsContent(activeServerApDetails, getBreakdownSensors(all), server) : ''}
-     </div>`;
+     </div>`);
 }
 
 function scrollToServerOverviewDetail() {
@@ -2429,6 +2478,37 @@ function applySort(rows) { //sort for main tables
   });
 }
 
+function buildSearchableSensorDetails(rows, detailKey, scope, emptyMessage) {
+  const searchKey = escapeHtml(JSON.stringify([detailKey, ...scope]));
+  return `
+    <div class="sensor-detail-search-bar">
+      <input type="search" data-sensor-detail-search="${searchKey}" placeholder="Search this sensor list…" aria-label="Search this sensor list">
+      <span class="sensor-detail-search-count muted" role="status"></span>
+    </div>
+    <div class="zone-details-table-wrap">
+      ${rows.length ? buildSensorTable(rows, detailKey) : `<div class="server-overview-empty">${escapeHtml(emptyMessage)}</div>`}
+      <div class="server-overview-empty" data-sensor-detail-no-matches hidden>No sensors match your search.</div>
+    </div>`;
+}
+
+function filterSensorDetailRows(input) {
+  const detail = input.dataset.sensorDetailTarget
+    ? document.getElementById(input.dataset.sensorDetailTarget)
+    : input.closest('.zone-details-content');
+  const query = input.value.trim().toLowerCase();
+  const rows = detail.querySelectorAll('.sensor-detail-table tbody tr');
+  let visibleCount = 0;
+  rows.forEach(row => {
+    const matches = !query || Array.from(row.cells).some(cell => cell.textContent.toLowerCase().includes(query));
+    row.hidden = !matches;
+    if (matches) visibleCount++;
+  });
+  input.classList.toggle('search-active', Boolean(query));
+  input.parentElement.querySelector('.sensor-detail-search-count').textContent = query && rows.length
+    ? `${visibleCount.toLocaleString()} of ${rows.length.toLocaleString()} sensors` : '';
+  detail.querySelector('[data-sensor-detail-no-matches]').hidden = !query || !rows.length || visibleCount > 0;
+}
+
 function buildZoneDetailsContent(zone, sensors, detailKey = 'zone', server = null) {
   const matching = sensors.filter(sensor =>
     String(sensor.zone || `No zone`).trim() === String(zone) &&
@@ -2441,9 +2521,7 @@ function buildZoneDetailsContent(zone, sensors, detailKey = 'zone', server = nul
         <h3>Sensors in zone ${escapeHtml(zone)}${escapeHtml(serverLabel)}</h3>
         <button type="button" class="zone-details-close" data-zone-detail-close aria-label="Close zone details">&times;</button>
       </div>
-      <div class="zone-details-table-wrap">
-        ${matching.length ? buildSensorTable(matching, detailKey) : `<div class="server-overview-empty">No sensors found in this zone.</div>`}
-      </div>
+      ${buildSearchableSensorDetails(matching, detailKey, [server, zone], 'No sensors found in this zone.')}
     </div>`;
 }
 
@@ -2462,9 +2540,7 @@ function buildApDetailsContent(accessPoint, sensors, server = null) {
         <h3>Sensors on AP ${renderApLabel(accessPoint, server, sensors)}${escapeHtml(serverLabel)}</h3>
         ${closeButton}
       </div>
-      <div class="zone-details-table-wrap">
-        ${matching.length ? buildSensorTable(matching, 'ap') : '<div class="server-overview-empty">No sensors found on this AP.</div>'}
-      </div>
+      ${buildSearchableSensorDetails(matching, 'ap', [server, accessPoint], 'No sensors found on this AP.')}
     </div>`;
 }
 
@@ -2473,17 +2549,18 @@ function openZoneDetails(zone, server = null) {
   const body = document.getElementById('zone-detail-body');
   const title = document.getElementById('zone-detail-title');
   if (!modal || !body || !title) return;
+  document.getElementById('zone-detail-kind').textContent = 'Zones';
   activeZoneDetails = String(zone);
   activeZoneServer = server === null ? null : String(server);
   title.textContent = `Zone ${activeZoneDetails}${activeZoneServer === null ? '' : ` (SID ${activeZoneServer || '—'})`}`;
   updateBreakdownToggle('zone-hide-calibrated');
-  setTableContent(body, buildZoneDetailsContent(activeZoneDetails, getBreakdownSensors(), 'zone', activeZoneServer));
+  setTableContent(body, buildZoneDetailsContent(activeZoneDetails, getBreakdownSensors(), 'zone', activeZoneServer), { preserveSearch: false });
   modal.hidden = false;
   document.body.classList.add('server-overview-open');
   document.getElementById('zone-detail-close')?.focus();
 }
 
-function closeZoneDetails() {
+function closeZoneDetails({ restoreFocus = true } = {}) {
   const modal = document.getElementById('zone-detail-modal');
   if (!modal || modal.hidden) return;
   modal.hidden = true;
@@ -2491,7 +2568,12 @@ function closeZoneDetails() {
   activeZoneServer = null;
   activeApDetails = null;
   activeApServer = null;
+  const mapDetails = activeMapSensorDetails;
+  activeMapSensorDetails = null;
+  modal.classList.remove('map-sensor-details-open');
+  document.getElementById('zone-hide-calibrated').disabled = false;
   document.body.classList.remove('server-overview-open');
+  if (restoreFocus && mapDetails?.trigger?.isConnected) mapDetails.trigger.focus({ preventScroll: true });
 }
 
 function openApDetails(accessPoint, server = null) {
@@ -2499,19 +2581,77 @@ function openApDetails(accessPoint, server = null) {
   const body = document.getElementById('zone-detail-body');
   const title = document.getElementById('zone-detail-title');
   if (!modal || !body || !title) return;
+  document.getElementById('zone-detail-kind').textContent = 'Access points';
   activeApDetails = String(accessPoint);
   activeApServer = server === null ? null : String(server);
   activeZoneDetails = null;
   activeZoneServer = null;
   title.textContent = `AP ${activeApDetails}${activeApServer === null ? '' : ` (SID ${activeApServer || '—'})`}`;
   updateBreakdownToggle('zone-hide-calibrated');
-  setTableContent(body, buildApDetailsContent(activeApDetails, getBreakdownSensors(), activeApServer));
+  setTableContent(body, buildApDetailsContent(activeApDetails, getBreakdownSensors(), activeApServer), { preserveSearch: false });
   modal.hidden = false;
   document.body.classList.add('server-overview-open');
   document.getElementById('zone-detail-close')?.focus();
 }
 
-function buildTypeDetailsContent(type, sensors, detailKey = 'type') {
+async function openMapSensorDetails(rows, trigger, isLocation) {
+  if (historicalRunId || !rows.length) return;
+  const modal = document.getElementById('zone-detail-modal');
+  const body = document.getElementById('zone-detail-body');
+  const first = rows[0];
+  const expectedCount = rows.reduce((total, row) => total + (Number(row.sensor_count) || 0), 0);
+  const label = isLocation ? 'Sensors at this location' : `AP ${first.access_point} (SID ${first.server})`;
+  const state = { trigger, expectedCount, sensors: null, hideCalibrated: false };
+  activeMapSensorDetails = state;
+  document.getElementById('zone-detail-kind').textContent = 'Calibration map';
+  document.getElementById('zone-detail-title').textContent = label;
+  modal.classList.add('map-sensor-details-open');
+  modal.hidden = false;
+  document.body.classList.add('server-overview-open');
+  document.getElementById('zone-hide-calibrated').disabled = true;
+  updateBreakdownToggle('zone-hide-calibrated');
+  replaceTableMarkup(body, '<div class="server-overview-empty" role="status">Loading sensors…</div>', false);
+  document.getElementById('zone-detail-close').focus();
+  try {
+    const response = await fetch(`${CONFIG.WORKER_URL}/map/ap-sensors`, {
+      method: 'POST',
+      headers: siteApiHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ aps: rows.map(({ server, access_point }) => ({
+        server: String(server), access_point: String(access_point),
+      })) }),
+    });
+    if (!response.ok) throw new Error(`Could not load sensors (${response.status}).`);
+    const sensors = await response.json();
+    if (!Array.isArray(sensors)) throw new Error('Invalid sensor response.');
+    if (activeMapSensorDetails !== state) return;
+    state.sensors = sensors;
+    document.getElementById('zone-hide-calibrated').disabled = !sensors.length;
+    renderMapSensorDetails();
+  } catch (error) {
+    if (activeMapSensorDetails !== state) return;
+    body.innerHTML = '<div class="server-overview-empty" role="alert">Could not load sensors. Close this view and select the count to retry.</div>';
+    console.error(error);
+  }
+}
+
+function renderMapSensorDetails() {
+  const state = activeMapSensorDetails;
+  if (!state?.sensors) return;
+  const { sensors, expectedCount } = state;
+  const visible = state.hideCalibrated ? sensors.filter(sensor => !isCompletedSensor(sensor)) : sensors;
+  const countLabel = visible.length === sensors.length
+    ? `${sensors.length.toLocaleString()} sensors`
+    : `${visible.length.toLocaleString()} of ${sensors.length.toLocaleString()} sensors shown`;
+  const mapCount = expectedCount === sensors.length ? '' : ` · ${expectedCount.toLocaleString()} on the map`;
+  updateBreakdownToggle('zone-hide-calibrated');
+  setTableContent(document.getElementById('zone-detail-body'), `
+    <div class="zone-details-content ap-details-content">
+      <div class="zone-details-heading"><h3>${countLabel}${mapCount}</h3></div>
+      ${buildSearchableSensorDetails(visible, 'map-sensors', [], 'No matching sensors to display.')}
+    </div>`);
+}
+
+function buildTypeDetailsContent(type, sensors, detailKey = 'type', server = null) {
   const matching = sensors.filter(sensor => String(sensor.sensor_type || `No type`).trim() === String(type));
   return `
     <div class="zone-details-content type-details-content">
@@ -2519,9 +2659,7 @@ function buildTypeDetailsContent(type, sensors, detailKey = 'type') {
         <h3>Sensors of type ${escapeHtml(type)}</h3>
         <button type="button" class="zone-details-close" data-type-detail-close aria-label="Close type details">&times;</button>
       </div>
-      <div class="zone-details-table-wrap">
-        ${matching.length ? buildSensorTable(matching, detailKey) : `<div class="server-overview-empty">No sensors found of this type.</div>`}
-      </div>
+      ${buildSearchableSensorDetails(matching, detailKey, [server, type], 'No sensors found of this type.')}
     </div>`;
 }
 
@@ -2533,7 +2671,7 @@ function openTypeDetails(type) {
   activeTypeDetails = String(type);
   title.textContent = `Type ${activeTypeDetails}`;
   updateBreakdownToggle('type-hide-calibrated');
-  setTableContent(body, buildTypeDetailsContent(activeTypeDetails, getBreakdownSensors(), 'type'));
+  setTableContent(body, buildTypeDetailsContent(activeTypeDetails, getBreakdownSensors(), 'type'), { preserveSearch: false });
   modal.hidden = false;
   document.body.classList.add('server-overview-open');
   document.getElementById('type-detail-close')?.focus();
@@ -2832,6 +2970,10 @@ function sortDetailTable(detailKey, column) {
     sort.key = column;
     sort.dir = 1;
   }
+  if (detailKey === 'map-sensors') {
+    renderMapSensorDetails();
+    return;
+  }
   if (activeServerOverview && (
     detailKey === 'zone' ? activeServerZoneDetails
       : detailKey === 'type' ? activeServerTypeDetails
@@ -2853,9 +2995,9 @@ function buildSensorTable(rows, detailKey = null) {
   const sort = detailKey ? detailSorts[detailKey] : null;
   const displayRows = detailKey ? sortSensorDetailRows(rows, detailKey) : rows;
   const defaultTableWidth = SENSOR_COLS.reduce((width, column) => width + column.defaultW, 0);
-  const resizeKey = detailKey
+  const resizeKey = detailKey && detailKey !== 'map-sensors'
     ? `${detailKey}:${detailKey === 'zone' ? `${activeZoneDetails}:${activeZoneServer ?? ''}` : detailKey === 'ap' ? `${activeApDetails}:${activeApServer ?? ''}` : activeTypeDetails}`
-    : 'sensors';
+    : detailKey || 'sensors';
   const thead = `<thead><tr>${SENSOR_COLS.map(c => `
     <th style="width:${c.defaultW}px;"
         class="${(sort ? sort.key === c.key : sortCol === c.key) ? ((sort ? sort.dir : sortDir) === 1 ? 'sort-asc' : 'sort-desc') : ''}"
@@ -2866,9 +3008,10 @@ function buildSensorTable(rows, detailKey = null) {
 
   const tbody = `<tbody>${displayRows.map(s => {
     const url = sensorUrl(s.sensor_id, s.server);
+    const exceptionArgs = escapeHtml([String(s.sensor_id), String(s.server)].map(value => JSON.stringify(value)).join(','));
     const nameCell = url
-      ? `<a href="${url}" target="_blank" style="color:var(--text-primary);text-decoration:underline;border-bottom:0.5px solid var(--border);" title="Open Calibration for ${escapeHtml(s.sensor_name || '—')}">${s.sensor_name || '—'}</a>`
-      : (s.sensor_name || '<span class="muted">—</span>');
+      ? `<a href="${escapeHtml(url)}" target="_blank" rel="noopener" style="color:var(--text-primary);text-decoration:underline;border-bottom:0.5px solid var(--border);" title="Open Calibration for ${escapeHtml(s.sensor_name || '—')}">${escapeHtml(s.sensor_name || '—')}</a>`
+      : (s.sensor_name ? escapeHtml(s.sensor_name) : '<span class="muted">—</span>');
     const excepted = isExcepted(s);
     const repeated = wasExceptedLastYear(s);
     const disabled = isSensorDisabled(s);
@@ -2876,7 +3019,7 @@ function buildSensorTable(rows, detailKey = null) {
       ? `<span class="qual exception-disabled-flag" style="cursor:default;">${excepted ? 'disabled exception' : 'disabled'}</span>`
       : excepted
       ? `<span class="qual qual-warn" style="cursor:default;">excepted</span>`
-      : `<button onclick="openExceptionModal('${s.sensor_id}','${s.server}')"
+      : `<button onclick="openExceptionModal(${exceptionArgs})"
           style="font-size:11px;padding:3px 8px;">+ exception</button>`;
     const repeatBadge = !excepted && repeated
       ? `<span class="qual qual-warn" style="margin-left:4px;" title="Was an exception in ${CURRENT_YEAR-1}">repeat</span>`
@@ -2898,16 +3041,16 @@ function buildSensorTable(rows, detailKey = null) {
       validationIssues.length ? 'sensor-validation-row' : '',
     ].filter(Boolean).join(' ');
     return `<tr class="${rowClasses}">
-       <td class="muted mono">#${s.sensor_id}</td>
+       <td class="muted mono">#${escapeHtml(s.sensor_id)}</td>
        <td class="mono muted" title="${escapeHtml(s.cp_address || '')}">${escapeHtml(s.cp_address || '—')}${renderSourcePageFlag(s, 'cp_address', missingSourceFields)}</td>
        <td title="${escapeHtml(s.sensor_name || '')}">${nameCell}${renderSourcePageFlag(s, 'sensor_name', missingSourceFields)}${repeatBadge}${validationBadge}</td>
        <td class="muted" title="${escapeHtml(s.zone || '')}">${escapeHtml(s.zone || '—')}${renderSourcePageFlag(s, 'zone', missingSourceFields)}</td>
-      <td class="muted mono">${s.server || '—'}</td>
+      <td class="muted mono">${escapeHtml(s.server || '—')}</td>
        <td>${badge(s.sensor_type)}${renderSourcePageFlag(s, 'sensor_type', missingSourceFields)}</td>
       <td title="${escapeHtml(s.serial_number || '')}">
          ${renderSerialNumber(s)}${renderSourcePageFlag(s, 'serial_number', missingSourceFields)}
       </td>
-       <td class="muted" title="${s.access_point || ''}">${renderAccessPointCell(s)}</td>
+       <td class="muted" title="${escapeHtml(s.access_point || '')}">${renderAccessPointCell(s)}</td>
        <td>${qualBadge(s.quality)}${renderSourcePageFlag(s, 'quality', missingSourceFields)}</td>
       <td>${statusCell(s.status)}</td>
       <td class="mono muted">${fmtOffset(s.old_offset)}</td>
@@ -3829,17 +3972,23 @@ async function deleteServerConfig(server) {
 
 
 //Exception modal and save functions ======================
+let exceptionModalSensor = null;
+
 function openExceptionModal(sensor_id, server) {
   if (historicalRunId) return;
-  if (activeServerOverview) closeServerOverview();
-  if (activeApDetails || activeZoneDetails || !document.getElementById('zone-detail-modal')?.hidden) closeZoneDetails();
-  if (activeTypeDetails || !document.getElementById('type-detail-modal')?.hidden) closeTypeDetails();
-  const sensor = findSensor(sensor_id, server);
+  const mapSensor = activeMapSensorDetails?.sensors?.find(s =>
+    String(s.sensor_id) === String(sensor_id) && String(s.server) === String(server)
+  );
+  const sensor = mapSensor || findSensor(sensor_id, server);
   if (!sensor) return;
   if (isSensorDisabled(sensor)) {
     alert('Disabled sensors cannot be added as exceptions.');
     return;
   }
+  if (activeServerOverview) closeServerOverview();
+  if (!document.getElementById('zone-detail-modal')?.hidden) closeZoneDetails({ restoreFocus: false });
+  if (activeTypeDetails || !document.getElementById('type-detail-modal')?.hidden) closeTypeDetails();
+  exceptionModalSensor = sensor;
 
   const lastYear = wasExceptedLastYear(sensor);
   const lastYearEx = allExceptions.find(e =>
@@ -3847,6 +3996,8 @@ function openExceptionModal(sensor_id, server) {
     e.server === server &&
     e.year === CURRENT_YEAR - 1
   );
+  const lastYearReason = mapSensor ? mapSensor.map_prior_exception_reason : lastYearEx?.reason;
+  const exceptionArgs = escapeHtml([String(sensor_id), String(server)].map(value => JSON.stringify(value)).join(','));
 
   const techOptions = CONFIG.TECHNICIANS
     .map(t => `<option value="${t}">${t}</option>`)
@@ -3864,15 +4015,15 @@ function openExceptionModal(sensor_id, server) {
       flex-direction:column;gap:14px;">
       <div style="font-size:14px;font-weight:600;">Mark as Exception</div>
       <div style="font-size:12px;color:var(--text-secondary);">
-        <span style="color:var(--text-primary);font-weight:500;">${sensor.cp_address}</span>
-        ${sensor.sensor_name || ''}
-        <span class="muted"> — ${sensor.zone || ''}</span>
+        <span style="color:var(--text-primary);font-weight:500;">${escapeHtml(sensor.cp_address || '')}</span>
+        ${escapeHtml(sensor.sensor_name || '')}
+        <span class="muted"> — ${escapeHtml(sensor.zone || '')}</span>
       </div>
       ${lastYear ? `
         <div style="background:rgba(196,122,26,0.1);border:0.5px solid rgba(196,122,26,0.3);
           border-radius:var(--radius-sm);padding:8px 10px;font-size:12px;color:var(--accent-orange);">
           ⚠ This sensor was also an exception in ${CURRENT_YEAR - 1}
-          ${lastYearEx?.reason ? `— "${lastYearEx.reason}"` : ''}
+          ${lastYearReason ? `— "${escapeHtml(lastYearReason)}"` : ''}
         </div>` : ''}
       <div style="display:flex;flex-direction:column;gap:8px;">
         <label style="font-size:11px;color:var(--text-secondary);text-transform:uppercase;letter-spacing:.04em;">Reason</label>
@@ -3898,20 +4049,21 @@ function openExceptionModal(sensor_id, server) {
       </div>
       <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:4px;">
         <button onclick="closeExceptionModal()">Cancel</button>
-        <button class="primary" onclick="saveException('${sensor_id}','${server}')">Save exception</button>
+        <button class="primary" onclick="saveException(${exceptionArgs})">Save exception</button>
       </div>
     </div>`;
-  document.body.appendChild(modal);
+  (document.fullscreenElement || document.body).appendChild(modal);
   document.getElementById('exc-reason').focus();
 }
 
 function closeExceptionModal() {
   document.getElementById('exception-modal')?.remove();
+  exceptionModalSensor = null;
 }
 
 async function saveException(sensor_id, server) {
   if (historicalRunId) return;
-  const sensor = findSensor(sensor_id, server);
+  const sensor = exceptionModalSensor || findSensor(sensor_id, server);
   if (isSensorDisabled(sensor)) {
     alert('This sensor is now disabled and cannot be saved as an exception.');
     closeExceptionModal();
@@ -4552,11 +4704,14 @@ function bindCalibrationMapFullscreen(view, panel) {
     listButton.hidden = !fullscreen;
     setListVisible(!fullscreen);
     // A native fullscreen element only displays its own descendants.
-    const parent = fullscreen ? view : apLocationModalHome;
-    if (apLocationModal.parentElement !== parent) {
-      const focused = apLocationModal.contains(document.activeElement) ? document.activeElement : null;
-      parent.append(apLocationModal);
-      focused?.focus({ preventScroll: true });
+    for (const modal of [apLocationModal, zoneDetailModal, document.getElementById('exception-modal')]) {
+      if (!modal) continue;
+      const parent = fullscreen ? view : modal === apLocationModal ? apLocationModalHome : document.body;
+      if (modal.parentElement !== parent) {
+        const focused = modal.contains(document.activeElement) ? document.activeElement : null;
+        parent.append(modal);
+        focused?.focus({ preventScroll: true });
+      }
     }
   }
 
@@ -4604,11 +4759,7 @@ function mountCalibrationMap() {
     jobName: jobInfo.job_name || currentCustomer || '',
     dataUrl: `${CONFIG.WORKER_URL}/map/ap-locations${serverQuery}`,
     onApPinsSaved: rows => Promise.all([...new Set(rows.map(row => String(row.server)))].map(loadApLocations)),
-    getApSensors: historicalRunId ? null : row => allSensors.filter(sensor =>
-      String(sensor.server ?? '') === String(row.server ?? '') &&
-      String(sensor.access_point ?? '').trim() === String(row.access_point ?? '') &&
-      !isSensorDisabled(sensor)
-    ),
+    onViewSensors: historicalRunId ? null : openMapSensorDetails,
     onEditAp: async row => {
       const server = String(row.server || '').trim();
       const accessPoint = String(row.access_point || '').trim();
@@ -5002,6 +5153,9 @@ document.getElementById('table-area')?.addEventListener('click', event => {
   }
 });
 const zoneDetailModal = document.getElementById('zone-detail-modal');
+document.addEventListener('input', event => {
+  if (event.target.matches('[data-sensor-detail-search]')) filterSensorDetailRows(event.target);
+});
 document.getElementById('zone-detail-close')?.addEventListener('click', closeZoneDetails);
 zoneDetailModal?.addEventListener('click', event => {
   if (event.target.closest('[data-zone-detail-close]')) {

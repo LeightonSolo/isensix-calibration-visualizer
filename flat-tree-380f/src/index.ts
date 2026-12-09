@@ -274,6 +274,13 @@ const JOB_INFO_COLUMNS = `
   ) AS scheduled_with
 `;
 
+const MAP_AP_SENSOR_FILTERS = [
+  `trim(COALESCE(c.access_point, '')) <> ''`,
+  `COALESCE(upper(trim(c.status)), '') NOT IN ('DISABLED', 'DISABLED SENSOR')`,
+  `COALESCE(c.sensor_name, '') NOT LIKE '%◈%'`,
+  `COALESCE(c.zone, '') NOT LIKE '%◈%'`,
+];
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
@@ -1094,6 +1101,39 @@ export default {
       return json({ ok: true });
     }
 
+    // Read the sensor details for the exact SID/AP pairs shown by a map marker.
+    if (request.method === 'POST' && pathname === '/map/ap-sensors') {
+      const body = await request.json() as { aps?: unknown };
+      if (!Array.isArray(body?.aps) || !body.aps.length || body.aps.some(ap =>
+        !ap || typeof ap.server !== 'string' || !ap.server.trim() ||
+        typeof ap.access_point !== 'string' || !ap.access_point.trim()
+      )) {
+        return json({ error: 'Provide at least one SID and AP pair.' }, 400);
+      }
+      const pairs = body.aps.map(ap => [ap.server.trim(), ap.access_point.trim()]);
+      const { results } = await env.DB.prepare(`
+        WITH selected_aps AS (
+          SELECT DISTINCT json_extract(value, '$[0]') AS server,
+                          json_extract(value, '$[1]') AS access_point
+          FROM json_each(?)
+        )
+        SELECT c.*, current_exception.sensor_id IS NOT NULL AS map_excepted,
+               prior_exception.sensor_id IS NOT NULL AS map_previously_excepted,
+               prior_exception.reason AS map_prior_exception_reason
+        FROM selected_aps a
+        JOIN calibrations c ON c.server = a.server AND trim(c.access_point) = a.access_point
+        LEFT JOIN exceptions current_exception ON current_exception.sensor_id = c.sensor_id
+          AND current_exception.server = c.server
+          AND current_exception.year = CAST(strftime('%Y', 'now') AS INTEGER)
+        LEFT JOIN exceptions prior_exception ON prior_exception.sensor_id = c.sensor_id
+          AND prior_exception.server = c.server
+          AND prior_exception.year = CAST(strftime('%Y', 'now') AS INTEGER) - 1
+        WHERE ${MAP_AP_SENSOR_FILTERS.join(' AND ')}
+        ORDER BY c.server, trim(c.access_point), c.sensor_name COLLATE NOCASE, c.sensor_id
+      `).bind(JSON.stringify(pairs)).all();
+      return json(results || []);
+    }
+
     // GET /map/ap-locations — current sensor totals grouped by access point.
     // Coordinates are optional: the dashboard can temporarily geocode saved
     // addresses while GPS captures are being collected.
@@ -1103,12 +1143,7 @@ export default {
         .map(value => value.trim())
         .filter(Boolean);
       const bindings: any[] = [];
-      const filters = [
-        `trim(COALESCE(c.access_point, '')) <> ''`,
-        `COALESCE(upper(trim(c.status)), '') NOT IN ('DISABLED', 'DISABLED SENSOR')`,
-        `COALESCE(c.sensor_name, '') NOT LIKE '%◈%'`,
-        `COALESCE(c.zone, '') NOT LIKE '%◈%'`,
-      ];
+      const filters = [...MAP_AP_SENSOR_FILTERS];
       if (requestedServers.length) {
         filters.push(`c.server IN (${requestedServers.map(() => '?').join(',')})`);
         bindings.push(...requestedServers);
