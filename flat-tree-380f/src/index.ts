@@ -860,6 +860,15 @@ export default {
       if (locations.some((location: any) => !String(location?.server || '').trim() || !String(location?.access_point || '').trim())) {
         return json({ error: 'Each AP location requires a server and access point' }, 400);
       }
+      const updateLocation = Object.hasOwn(body, 'location_id');
+      const locationId = body.location_id ?? null;
+      if (locationId !== null) {
+        if (!Number.isSafeInteger(locationId) || locationId <= 0) {
+          return json({ error: 'A valid location_id is required' }, 400);
+        }
+        const location = await env.DB.prepare('SELECT id FROM physical_locations WHERE id = ?').bind(locationId).first();
+        if (!location) return json({ error: 'Physical location not found' }, 404);
+      }
       const numericOrNull = (value: unknown) => {
         if (value === null || value === undefined || value === '') return null;
         const number = Number(value);
@@ -871,9 +880,9 @@ export default {
         return env.DB.prepare(`
           INSERT INTO ap_locations (
             server, access_point, address, floor, room, notes, updated_by, updated_at,
-            latitude, longitude, location_accuracy_m, location_captured_at, location_source
+            latitude, longitude, location_accuracy_m, location_captured_at, location_source, location_id
           )
-          VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'), ?, ?, ?, ?, ?)
+          VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'), ?, ?, ?, ?, ?, ?)
           ON CONFLICT(server, access_point) DO UPDATE SET
             address = excluded.address,
             floor = excluded.floor,
@@ -885,6 +894,7 @@ export default {
             location_accuracy_m = excluded.location_accuracy_m,
             location_captured_at = excluded.location_captured_at,
             location_source = excluded.location_source,
+            location_id = CASE WHEN ? THEN excluded.location_id ELSE ap_locations.location_id END,
             updated_at = datetime('now')
         `).bind(
           server,
@@ -899,6 +909,8 @@ export default {
           numericOrNull(location.location_accuracy_m),
           String(location.location_captured_at || '').trim() || null,
           String(location.location_source || '').trim() || null,
+          locationId,
+          updateLocation ? 1 : 0,
         );
       });
       await env.DB.batch(statements);
@@ -1107,15 +1119,10 @@ export default {
           trim(c.access_point) AS access_point,
           s.hostname AS server_hostname,
           s.customer AS server_customer,
-          MAX((
-            SELECT j.job_name
-            FROM job_info j
-            WHERE (',' || replace(COALESCE(j.servers, ''), ' ', '') || ',')
-              LIKE '%,' || replace(c.server, ' ', '') || ',%'
-            ORDER BY CASE WHEN j.active = 1 THEN 0 ELSE 1 END, j.id DESC
-            LIMIT 1
-          )) AS job_name,
+          MAX(j.id) AS job_id,
+          MAX(j.job_name) AS job_name,
           COALESCE(MAX(p.address), MAX(l.address)) AS address,
+          MAX(l.address) AS ap_address,
           MAX(l.floor) AS floor,
           MAX(l.room) AS room,
           MAX(l.notes) AS notes,
@@ -1141,6 +1148,13 @@ export default {
           SUM(CASE WHEN e.sensor_id IS NOT NULL THEN 1 ELSE 0 END) AS exception_count
         FROM calibrations c
         LEFT JOIN servers s ON s.server = c.server
+        LEFT JOIN job_info j ON j.id = (
+          SELECT candidate.id FROM job_info candidate
+          WHERE (',' || replace(COALESCE(candidate.servers, ''), ' ', '') || ',')
+            LIKE '%,' || replace(c.server, ' ', '') || ',%'
+          ORDER BY CASE WHEN candidate.active = 1 THEN 0 ELSE 1 END, candidate.id DESC
+          LIMIT 1
+        )
         LEFT JOIN ap_locations l
           ON l.server = c.server AND l.access_point = trim(c.access_point)
         LEFT JOIN physical_locations p ON p.id = l.location_id
@@ -1207,7 +1221,7 @@ export default {
         `).all<Record<string, any>>(),
         env.DB.prepare(`
           SELECT
-            c.server, c.access_point, s.hostname AS server_hostname,
+            c.server, trim(c.access_point) AS access_point, s.hostname AS server_hostname,
             s.customer AS server_customer,
             (SELECT j.id FROM job_info j
               WHERE j.active = 1
@@ -1220,13 +1234,17 @@ export default {
                   LIKE '%,' || replace(c.server, ' ', '') || ',%'
               ORDER BY j.id DESC LIMIT 1) AS job_name,
             COALESCE(MAX(p.address), MAX(l.address)) AS address,
-            COALESCE(MAX(p.latitude), MAX(l.latitude)) AS latitude,
-            COALESCE(MAX(p.longitude), MAX(l.longitude)) AS longitude,
+            MAX(l.address) AS ap_address,
+            COALESCE(MAX(CASE WHEN l.longitude IS NOT NULL THEN l.latitude END), MAX(p.latitude)) AS latitude,
+            COALESCE(MAX(CASE WHEN l.latitude IS NOT NULL THEN l.longitude END), MAX(p.longitude)) AS longitude,
             MAX(l.floor) AS floor,
             MAX(l.room) AS room,
             MAX(l.notes) AS notes,
             MAX(l.location_source) AS ap_location_source,
+            MAX(l.location_id) AS location_id,
             MAX(p.name) AS physical_location_name,
+            MAX(p.latitude) AS physical_location_latitude,
+            MAX(p.longitude) AS physical_location_longitude,
             MAX(p.location_source) AS physical_location_source,
             MAX(p.access_hours) AS access_hours,
             MAX(p.contact_name) AS contact_name,
@@ -1238,7 +1256,7 @@ export default {
             SUM(CASE WHEN e.sensor_id IS NOT NULL THEN 1 ELSE 0 END) AS exception_count
           FROM calibrations c
           LEFT JOIN servers s ON s.server = c.server
-          LEFT JOIN ap_locations l ON l.server = c.server AND l.access_point = c.access_point
+          LEFT JOIN ap_locations l ON l.server = c.server AND l.access_point = trim(c.access_point)
           LEFT JOIN physical_locations p ON p.id = l.location_id
           LEFT JOIN exceptions e
             ON e.sensor_id = c.sensor_id AND e.server = c.server
@@ -1247,8 +1265,8 @@ export default {
             AND COALESCE(upper(trim(c.status)), '') NOT IN ('DISABLED', 'DISABLED SENSOR')
             AND COALESCE(c.sensor_name, '') NOT LIKE '%â—ˆ%'
             AND COALESCE(c.zone, '') NOT LIKE '%â—ˆ%'
-          GROUP BY c.server, c.access_point, s.hostname, s.customer
-          ORDER BY c.server, c.access_point
+          GROUP BY c.server, trim(c.access_point), s.hostname, s.customer
+          ORDER BY c.server, trim(c.access_point)
         `).all<Record<string, any>>(),
       ]);
       const apLocations = (apQuery.results || []).map(row => {

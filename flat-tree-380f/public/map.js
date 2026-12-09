@@ -93,6 +93,7 @@
 
   const GEOCODE_TIMEOUT_MS = 8000;
   const GEOCODE_DELAY_MS = 1000;
+  const CALIBRATION_ADDRESS_PREVIEW_LIMIT = 3;
 
   async function fetchGeocoderJson(url) {
     const controller = new AbortController();
@@ -170,6 +171,250 @@
     return new Promise(resolve => window.setTimeout(resolve, milliseconds));
   }
 
+  function apPinDestinations(sourceRows, editRows, coordinateFn) {
+    const editedKeys = new Set(editRows.map(rowKey));
+    const origin = editRows[0];
+    const destinations = new Map();
+    for (const row of sourceRows) {
+      const sameJob = origin.job_id
+        ? String(row.job_id) === String(origin.job_id)
+        : !row.job_id && row.server === origin.server;
+      if (!sameJob) continue;
+      const isAp = Boolean(row.access_point);
+      const locationId = Number(row.location_id || row.physical_location_id) || null;
+      if (row.uses_job_fallback && !locationId) continue;
+      const sharedName = row.location_name || row.physical_location_name;
+      const sharedPoint = coordinateFn({
+        latitude: row.location_latitude ?? row.physical_location_latitude,
+        longitude: row.location_longitude ?? row.physical_location_longitude,
+      });
+      const point = sharedPoint || (!row.uses_job_fallback && coordinateFn(row));
+      if (!point && !locationId) continue;
+      const sharedSource = row.physical_location_source || row.location_source;
+      const source = sharedPoint ? sharedSource : row.ap_location_source || sharedSource;
+      const estimate = row._mapFromAddress || source === 'address_geocode';
+      if (isAp && !locationId && row._mapFromAddress) continue;
+      const sharedAddress = row.location_address || row.physical_location_address;
+      const address = String(
+        sharedAddress || (row.access_point && Object.hasOwn(row, 'ap_address') ? row.ap_address : row.address) || ''
+      ).trim();
+      const name = sharedName || row.name || row.access_point;
+      if (!name) continue;
+      const key = locationId ? `shared:${locationId}`
+        : JSON.stringify([point, cacheKey(address)]);
+      if (!destinations.has(key)) {
+        destinations.set(key, { apKeys: new Set(), available: false, destination: null, priority: -1 });
+      }
+      const group = destinations.get(key);
+      const apKey = rowKey(row);
+      if (isAp) group.apKeys.add(apKey);
+      if (!editedKeys.has(apKey)) group.available = true;
+      if (!point || (editedKeys.has(apKey) && !sharedPoint)) continue;
+
+      // Use the shared pin when available. Otherwise prefer a named site or a
+      // saved AP pin over an address estimate.
+      const priority = sharedPoint ? 3 : !isAp ? 2 : estimate ? 0 : 1;
+      if (priority <= group.priority) continue;
+      group.priority = priority;
+      group.destination = {
+        name: locationId || !isAp ? name : `${row.access_point} (SID ${row.server})`,
+        point, address, locationId, estimate,
+        shared: locationId ? {
+          name: sharedName || name, address, point: sharedPoint, source: sharedSource,
+          notes: row.location_notes || row.physical_location_notes,
+          access_hours: row.access_hours, contact_name: row.contact_name,
+          contact_phone: row.contact_phone, contact_email: row.contact_email,
+        } : null,
+      };
+    }
+    return [...destinations.values()]
+      .filter(group => group.available && group.destination)
+      .map(({ destination, apKeys }) => {
+        const count = apKeys.size;
+        const label = [destination.name, destination.address, `${count} AP${count === 1 ? '' : 's'}`]
+          .filter(Boolean).join(' · ');
+        return { ...destination, label };
+      })
+      .sort((a, b) => a.label.localeCompare(b.label));
+  }
+
+  function bindApPinPlacement(state, map, destinations, coordinateFn) {
+    const { editor, marker } = state;
+    const controls = document.createElement('fieldset');
+    controls.className = 'map-pin-placement';
+    editor.classList.add('map-ap-pin-editor');
+    controls.innerHTML = `
+      <label>Find address
+        <input type="search" data-pin-address placeholder="Street address, city, ZIP">
+      </label>
+      <button type="button" data-pin-find>Find</button>
+      <label class="map-pin-destination">Use existing location
+        <select data-pin-destination>
+          <option value="">Choose a location</option>
+          ${destinations.map((destination, index) => `<option value="${index}">${escapeHtml(destination.label)}</option>`).join('')}
+        </select>
+      </label>
+      <span class="map-pin-placement-status" role="status"></span>`;
+    editor.querySelector('[data-map-pin-coordinates]').after(controls);
+    global.L.DomEvent.disableClickPropagation(editor);
+    global.L.DomEvent.disableScrollPropagation(editor);
+    editor.addEventListener('keydown', event => event.stopPropagation());
+    const addressInput = controls.querySelector('[data-pin-address]');
+    const find = controls.querySelector('[data-pin-find]');
+    const destinationSelect = controls.querySelector('[data-pin-destination]');
+    const status = controls.querySelector('[role="status"]');
+    const save = editor.querySelector('[data-map-pin-save]');
+    const cancel = editor.querySelector('[data-map-pin-cancel]');
+    // Keep the editing marker clear of the controls when the map first opens or snaps.
+    function revealPin() {
+      const bounds = editor.getBoundingClientRect();
+      const container = map.getContainer().getBoundingClientRect();
+      const point = map.latLngToContainerPoint(marker.getLatLng());
+      const x = point.x + container.left;
+      const y = point.y + container.top;
+      if (x < bounds.left - 24 || x > bounds.right + 24 || y < bounds.top || y > bounds.bottom + 32) return;
+      map.panBy([0, y - Math.min(bounds.bottom + 40, container.bottom - 20)], { animate: false });
+    }
+    destinationSelect.disabled = destinations.length === 0;
+    if (!destinations.length) destinationSelect.options[0].text = 'No saved destinations for this job';
+
+    function snap(point) {
+      marker.setLatLng(point);
+      map.setView(point, Math.max(16, map.getZoom()), { animate: false });
+      editor.querySelector('[data-map-pin-coordinates]').textContent = 'Drag to fine-tune, then save.';
+      revealPin();
+    }
+
+    async function findAddress() {
+      const address = addressInput.value.trim();
+      if (find.disabled) return;
+      if (!address) { addressInput.focus(); return; }
+      const request = {};
+      state.addressLookup = request;
+      find.disabled = save.disabled = true;
+      status.textContent = 'Finding address…';
+      try {
+        const estimate = await geocode(address);
+        if (!editor.isConnected || state.addressLookup !== request) return;
+        const point = estimate && coordinateFn(estimate);
+        if (!point) throw new Error('No usable coordinates');
+        const keepsLink = state.rows.every(row => cacheKey(row.address) === cacheKey(address));
+        state.placement = { address, estimate: true, ...(keepsLink ? {} : { locationId: null }) };
+        destinationSelect.value = '';
+        snap(point);
+        status.textContent = 'Address found. Check the pin before saving.';
+      } catch (_) {
+        if (editor.isConnected && state.addressLookup === request) {
+          status.textContent = 'Address could not be mapped. Try a fuller address or drag the pin.';
+        }
+      } finally {
+        if (state.addressLookup === request) find.disabled = save.disabled = false;
+      }
+    }
+
+    function cancelLookup() {
+      state.addressLookup = null;
+      find.disabled = save.disabled = false;
+    }
+    find.addEventListener('click', findAddress);
+    addressInput.addEventListener('input', () => {
+      if (state.addressLookup && find.disabled) {
+        cancelLookup();
+        status.textContent = '';
+      }
+    });
+    addressInput.addEventListener('keydown', event => {
+      if (event.key === 'Enter') { event.preventDefault(); findAddress(); }
+    });
+    destinationSelect.addEventListener('change', () => {
+      if (destinationSelect.value === '') return;
+      cancelLookup();
+      const destination = destinations[Number(destinationSelect.value)];
+      state.placement = destination;
+      addressInput.value = destination.address;
+      snap(destination.point);
+      status.textContent = destination.locationId
+        ? 'Save pin to join this shared location.'
+        : 'Save pin to use this location.';
+    });
+    marker.on('dragstart', () => {
+      cancelLookup();
+      state.dragged = true;
+      if (state.placement) state.placement = { ...state.placement, estimate: false };
+      status.textContent = '';
+    });
+    revealPin();
+    return disabled => {
+      controls.disabled = save.disabled = cancel.disabled = disabled;
+      if (disabled) marker.dragging.disable();
+      else marker.dragging.enable();
+    };
+  }
+
+  async function persistApPin(state) {
+    const { rows, marker, placement } = state;
+    const point = marker.getLatLng().wrap();
+    const initialEstimate = !state.dragged && rows.every(row => {
+      const original = coordinate(row);
+      return original?.[0] === point.lat && original[1] === point.lng &&
+        (row._mapFromAddress || (row.ap_location_source || row.location_source) === 'address_geocode');
+    });
+    const pin = {
+      latitude: point.lat,
+      longitude: point.lng,
+      location_accuracy_m: null,
+      location_captured_at: new Date().toISOString(),
+      location_source: (placement?.estimate ?? initialEstimate) ? 'address_geocode' : 'manual',
+    };
+    const addresses = rows.map(row => placement ? placement.address
+      : (Object.hasOwn(row, 'ap_address') ? row.ap_address || '' : row.address || ''));
+    const response = await fetch(`${CONFIG.WORKER_URL}/ap-locations/batch`, {
+      method: 'POST',
+      headers: { ...(typeof global.siteApiHeaders === 'function' ? global.siteApiHeaders() : {}), 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...(placement && Object.hasOwn(placement, 'locationId') ? { location_id: placement.locationId } : {}),
+        locations: rows.map((row, index) => ({
+          server: row.server, access_point: row.access_point,
+          address: addresses[index], floor: row.floor || '', room: row.room || '', notes: row.notes || '',
+          ...pin,
+        })),
+      }),
+    });
+    if (!response.ok) throw new Error(`${response.status} ${await response.text()}`);
+    return { point, pin, addresses };
+  }
+
+  function updateApPinRows(state, { point, pin, addresses }) {
+    const placement = state.placement;
+    state.rows.forEach((row, index) => {
+      const address = addresses[index];
+      Object.assign(row, pin, {
+        ap_address: address,
+        ap_location_source: pin.location_source,
+        location_saved: true,
+        coordinates_saved: true,
+        uses_job_fallback: false,
+        _mapLatitude: point.lat,
+        _mapLongitude: point.lng,
+        _mapFromAddress: false,
+      });
+      if (placement && Object.hasOwn(placement, 'locationId')) {
+        row.location_id = placement.locationId;
+        row.location_address = placement.locationId ? placement.shared?.address || '' : '';
+        row.location_name = row.physical_location_name = placement.shared?.name || '';
+        row.location_notes = row.physical_location_notes = placement.shared?.notes || '';
+        row.location_latitude = row.physical_location_latitude = placement.shared?.point?.[0] ?? null;
+        row.location_longitude = row.physical_location_longitude = placement.shared?.point?.[1] ?? null;
+        row.physical_location_source = placement.shared?.source || null;
+        for (const field of ['access_hours', 'contact_name', 'contact_phone', 'contact_email']) {
+          row[field] = placement.shared?.[field] || '';
+        }
+        row.name = row.physical_location_name || row.access_point;
+      }
+      if (placement) row.address = placement.shared?.address || address;
+    });
+  }
+
   function buildPopup(row, groupedCount = 1, fallbackJobName = '', includeJobName = true, showSensorList = false) {
     const location = [row.address, row.floor && `Floor ${row.floor}`, row.room && `Room ${row.room}`]
       .filter(Boolean).join(' · ');
@@ -178,11 +423,13 @@
     const coordinateSource = row.ap_location_source || row.location_source;
     const source = row._mapFromAddress
       ? 'Address geocoded for this view'
-      : coordinateSource === 'manual'
-        ? 'Manually moved pin'
-        : coordinateSource === 'gps'
-          ? 'GPS coordinates captured'
-          : 'Saved coordinates';
+      : coordinateSource === 'address_geocode'
+        ? 'Saved address estimate'
+        : coordinateSource === 'manual'
+          ? 'Manually moved pin'
+          : coordinateSource === 'gps'
+            ? 'GPS coordinates captured'
+            : 'Saved coordinates';
     const adjustKey = encodeURIComponent(rowKey(row));
     const sensorCount = Number(row.sensor_count) || 0;
     const sensorLabel = `${sensorCount} sensor${sensorCount === 1 ? '' : 's'}`;
@@ -499,11 +746,11 @@
         name: location.physical_location_name || location.access_point,
         job_name: location.job_name || job?.job_name || location.server_customer || '',
         customer: job?.customer || location.server_customer || '',
-        ap_address: location.address || '',
+        ap_address: Object.hasOwn(location, 'ap_address') ? location.ap_address || '' : location.address || '',
         address: location.address || savedMain?.physical_location_address || savedMain?.address || job?.site_address || '',
         latitude: location.latitude ?? savedMain?.physical_location_latitude ?? savedMain?.latitude,
         longitude: location.longitude ?? savedMain?.physical_location_longitude ?? savedMain?.longitude,
-        uses_job_fallback: !location.address && !hasApCoordinates,
+        uses_job_fallback: !location.location_id && !location.address && !hasApCoordinates,
         job_sensors: Number(job?.sensors) || 0,
       });
     });
@@ -665,50 +912,30 @@
 
     async function saveApPin() {
       if (!editState) return;
-      const { rows: editRows, marker, editor } = editState;
-      const point = marker.getLatLng();
+      const state = editState;
+      const { rows: editRows, editor } = state;
       const saveButton = editor.querySelector('[data-map-pin-save]');
-      if (saveButton) { saveButton.disabled = true; saveButton.textContent = 'Saving…'; }
+      state.setSaving(true);
+      saveButton.textContent = 'Saving…';
       try {
-        const response = await fetch(`${CONFIG.WORKER_URL}/ap-locations/batch`, {
-          method: 'POST',
-          headers: { ...(typeof global.siteApiHeaders === 'function' ? global.siteApiHeaders() : {}), 'Content-Type': 'application/json' },
-          body: JSON.stringify({ locations: editRows.map(row => ({
-            server: row.server,
-            access_point: row.access_point,
-            address: row.ap_address || '',
-            floor: row.floor || '',
-            room: row.room || '',
-            notes: row.notes || '',
-            latitude: point.lat,
-            longitude: point.lng,
-            location_source: 'manual',
-          })) }),
-        });
-        if (!response.ok) throw new Error(`${response.status} ${await response.text()}`);
-        editRows.forEach(row => {
-          row.latitude = point.lat;
-          row.longitude = point.lng;
-          row.location_source = 'manual';
-          row.location_saved = true;
-          row.coordinates_saved = true;
-          row._mapLatitude = point.lat;
-          row._mapLongitude = point.lng;
-          row._mapFromAddress = false;
-        });
+        updateApPinRows(state, await persistApPin(state));
+      } catch (error) {
+        state.setSaving(false);
+        saveButton.textContent = 'Save pin';
+        setStatus(`AP pin could not be saved: ${error.message}`);
+        return;
+      }
+      if (editState === state) {
         closePinEditor();
         renderMarkers(true);
-        setStatus(`Saved manual pin for ${editRows.length} AP${editRows.length === 1 ? '' : 's'}`);
-      } catch (error) {
-        if (saveButton) { saveButton.disabled = false; saveButton.textContent = 'Save pin'; }
-        setStatus(`AP pin could not be saved: ${error.message}`);
+        setStatus(`Saved pin for ${editRows.length} AP${editRows.length === 1 ? '' : 's'}`);
       }
     }
 
     function beginApPinEdit(rowsToMove) {
       const editRows = (Array.isArray(rowsToMove) ? rowsToMove : [rowsToMove])
         .filter(row => row?.server && row?.access_point);
-      const point = jobCoordinate(editRows[0]);
+      const point = editRows.length ? jobCoordinate(editRows[0]) : null;
       if (!editRows.length || !point) {
         setStatus('This AP does not have a map point yet. Map its address first.');
         return;
@@ -717,9 +944,11 @@
       const marker = global.L.marker(point, { draggable: true, autoPan: true }).addTo(map);
       const editor = document.createElement('div');
       editor.className = 'map-pin-editor';
-      editor.innerHTML = `<strong>Move ${editRows.length} AP${editRows.length === 1 ? '' : 's'} · ${editRows.reduce((sum, row) => sum + (Number(row.sensor_count) || 0), 0)} sensors</strong><span data-map-pin-coordinates>Drag the pin to the actual location.</span><div><button type="button" data-map-pin-cancel>Cancel</button><button type="button" class="primary" data-map-pin-save>Save pin</button></div>`;
+      const label = editRows.length === 1 ? editRows[0].access_point : `${editRows.length} APs`;
+      editor.innerHTML = `<strong>Move ${escapeHtml(label)} · ${groupSummary(editRows).sensorCount} sensors</strong><span data-map-pin-coordinates>Drag the pin to the actual location.</span><div><button type="button" data-map-pin-cancel>Cancel</button><button type="button" class="primary" data-map-pin-save>Save pin</button></div>`;
       container.appendChild(editor);
       editState = { rows: editRows, marker, editor };
+      editState.setSaving = bindApPinPlacement(editState, map, apPinDestinations(rows, editRows, jobCoordinate), jobCoordinate);
       const coordinates = editor.querySelector('[data-map-pin-coordinates]');
       marker.on('drag', event => {
         const current = event.target.getLatLng();
@@ -761,7 +990,7 @@
         rows.filter(candidate => String(candidate.job_id) === String(row.job_id)).forEach(candidate => {
           if (candidate.location_kind === 'job_site') candidate.job_location_id = savedId;
           if (candidate.location_kind === 'job_site' || candidate.uses_job_fallback) {
-            candidate.latitude = point.lat;
+          candidate.latitude = point.lat;
             candidate.longitude = point.lng;
             candidate._mapLatitude = point.lat;
             candidate._mapLongitude = point.lng;
@@ -1213,7 +1442,7 @@
         try {
           const result = await geocode(address);
           if (result) {
-            rows.filter(row => cacheKey(row.address) === key).forEach(row => {
+            rows.filter(row => !jobCoordinate(row) && cacheKey(row.address) === key).forEach(row => {
               row._mapLatitude = result.latitude;
               row._mapLongitude = result.longitude;
               row._mapFromAddress = true;
@@ -1315,6 +1544,8 @@
     let locationEditState = null;
     let locationRecords = [];
     let refreshPromise = null;
+    let geocodePromise = null;
+    let addressPreviewPending = false;
 
     function setStatus(message) { if (status) status.textContent = message; }
 
@@ -1323,12 +1554,14 @@
       editState.marker.remove();
       editState.editor.remove();
       editState = null;
+      queueMicrotask(showAddressPreviews);
     }
 
     function closeLocationEditor() {
       if (!locationEditState) return;
       locationEditState.editor.remove();
       locationEditState = null;
+      queueMicrotask(showAddressPreviews);
     }
 
     function locationFormValue(editor, field) {
@@ -1451,50 +1684,28 @@
 
     async function savePin() {
       if (!editState) return;
-      const { rows: editRows, marker, editor, onSaved } = editState;
-      const point = marker.getLatLng();
+      const state = editState;
+      const { rows: editRows, editor, onSaved } = state;
       const saveButton = editor.querySelector('[data-map-pin-save]');
-      if (saveButton) { saveButton.disabled = true; saveButton.textContent = 'Saving…'; }
+      state.setSaving(true);
+      saveButton.textContent = 'Saving…';
+      let saved;
       try {
-        const capturedAt = new Date().toISOString();
-        const response = await fetch(`${CONFIG.WORKER_URL}/ap-locations/batch`, {
-          method: 'POST',
-          headers: { ...(typeof global.siteApiHeaders === 'function' ? global.siteApiHeaders() : {}), 'Content-Type': 'application/json' },
-          body: JSON.stringify({ locations: editRows.map(row => ({
-            server: row.server,
-            access_point: row.access_point,
-            address: row.address || '',
-            floor: row.floor || '',
-            room: row.room || '',
-            notes: row.notes || '',
-            latitude: point.lat,
-            longitude: point.lng,
-            location_accuracy_m: null,
-            location_captured_at: capturedAt,
-            location_source: 'manual',
-          })) }),
-        });
-        if (!response.ok) throw new Error(`${response.status} ${await response.text()}`);
-        editRows.forEach(row => {
-          row.latitude = point.lat;
-          row.longitude = point.lng;
-          row.location_accuracy_m = null;
-          row.location_captured_at = capturedAt;
-          row.location_source = 'manual';
-          row.location_saved = true;
-          row.coordinates_saved = true;
-          row._mapLatitude = point.lat;
-          row._mapLongitude = point.lng;
-          row._mapFromAddress = false;
-        });
+        saved = await persistApPin(state);
+        updateApPinRows(state, saved);
+      } catch (error) {
+        state.setSaving(false);
+        saveButton.textContent = 'Save pin';
+        setStatus(`Pin could not be saved: ${error.message}`);
+        return;
+      }
+      if (editState === state) {
         closePinEditor();
         renderMarkers(true);
-        setStatus(`Saved manual pin for ${editRows.length} AP${editRows.length === 1 ? '' : 's'}`);
-        if (typeof onSaved === 'function') await onSaved(point);
-      } catch (error) {
-        if (saveButton) { saveButton.disabled = false; saveButton.textContent = 'Save pin'; }
-        setStatus(`Pin could not be saved: ${error.message}`);
+        setStatus(`Saved pin for ${editRows.length} AP${editRows.length === 1 ? '' : 's'}`);
       }
+      if (typeof onSaved === 'function') await onSaved(saved.point);
+      else options.onApPinsSaved?.(editRows);
     }
 
     function beginPinEdit(rowsToMove, { initialPoint = null, mode = 'move', onSaved = null } = {}) {
@@ -1509,11 +1720,13 @@
       const editor = document.createElement('div');
       editor.className = 'map-pin-editor';
       const summary = groupSummary(editRows);
-      editor.innerHTML = `<strong>Move ${editRows.length} AP${editRows.length === 1 ? '' : 's'} · ${summary.sensorCount} sensors</strong>
+      const label = editRows.length === 1 ? editRows[0].access_point : `${editRows.length} APs`;
+      editor.innerHTML = `<strong>${mode === 'pick' ? 'Place' : 'Move'} ${escapeHtml(label)} · ${summary.sensorCount} sensors</strong>
         <span data-map-pin-coordinates>Drag the pin to the actual location.</span>
         <div><button type="button" data-map-pin-cancel>Cancel</button><button type="button" class="primary" data-map-pin-save>Save pin</button></div>`;
       container.appendChild(editor);
-      editState = { rows: editRows, marker, editor };
+      editState = { rows: editRows, marker, editor, onSaved };
+      editState.setSaving = bindApPinPlacement(editState, map, apPinDestinations(rows, editRows, coordinate), coordinate);
       const coordinates = editor.querySelector('[data-map-pin-coordinates]');
       marker.on('drag', event => {
         const current = event.target.getLatLng();
@@ -1522,10 +1735,8 @@
       editor.querySelector('[data-map-pin-cancel]')?.addEventListener('click', closePinEditor);
       editor.querySelector('[data-map-pin-save]')?.addEventListener('click', savePin);
       if (mode === 'pick') {
-        editor.querySelector('strong').textContent = `Pick ${editRows.length} AP${editRows.length === 1 ? '' : 's'} - ${summary.sensorCount} sensors`;
         editor.querySelector('[data-map-pin-coordinates]').textContent = 'Drag the pin to the precise AP location, then save.';
       }
-      editState.onSaved = onSaved;
       marker.bindTooltip('Drag to move this AP pin', { permanent: true, direction: 'top', offset: [0, -8] }).openTooltip();
       setStatus(`Moving ${editRows.length} AP${editRows.length === 1 ? '' : 's'} at one location`);
     }
@@ -1566,10 +1777,10 @@
         <span><strong>${rows.length}</strong> AP groups</span>
         <span><strong>${saved.length}</strong> saved locations</span>
         <span><strong>${mapped.length}</strong> mapped</span>
-        <span><strong>${missing.length}</strong> address-only</span>
+        <span><strong>${missing.length}</strong> awaiting address lookup</span>
         ${noAddress.length ? `<span><strong>${noAddress.length}</strong> missing address</span>` : ''}
-        <span><strong>${unmapped.length}</strong> still needing a location</span>
-      </div>${unmapped.length ? `<div class="map-unmapped-list"><strong>APs still needing a location</strong>${unmapped.map(row => {
+        <span><strong>${unmapped.length}</strong> without a map pin</span>
+      </div>${unmapped.length ? `<div class="map-unmapped-list"><strong>APs without a map pin</strong>${unmapped.map(row => {
         const accessPoint = String(row.access_point || '').trim();
         const editable = accessPoint && !/^no access point$/i.test(accessPoint);
         return `<div class="map-unmapped-row">
@@ -1582,7 +1793,7 @@
             ? `<button type="button" data-map-edit-ap="${escapeHtml(encodeURIComponent(rowKey(row)))}">Edit AP location</button>`
             : '<span class="map-unmapped-meta">No AP data</span>'}
         </div>`;
-      }).join('')}</div>` : '<div class="map-unmapped-list"><strong>All AP groups have saved map locations.</strong></div>'}`;
+      }).join('')}</div>` : '<div class="map-unmapped-list"><strong>All AP groups have map pins.</strong></div>'}`;
       list.querySelectorAll('[data-map-edit-ap]').forEach(button => {
         button.addEventListener('click', event => {
           event.preventDefault();
@@ -1595,6 +1806,7 @@
     }
 
     function renderMarkers(preserveView = false) {
+      addressPreviewPending = false;
       const savedView = preserveView ? { center: map.getCenter(), zoom: map.getZoom() } : null;
       closePinEditor();
       closeLocationEditor();
@@ -1635,6 +1847,7 @@
          const marker = global.L.circleMarker(group.point, {
            radius: markerRadius(totalSensors, 26),
           color: markerColor(representative), fillColor: markerColor(representative), fillOpacity: 0.82, weight: 2,
+           dashArray: group.rows.some(row => row._mapFromAddress || row.ap_location_source === 'address_geocode') ? '4 3' : undefined,
            }).addTo(map).bindPopup(buildDashboardPopup(group, popupPage, options)).bindTooltip(`${totalSensors.toLocaleString()} sensors`, {
              direction: 'top', className: 'map-sensor-tooltip', offset: [0, -8],
            });
@@ -1719,6 +1932,7 @@
           }
          };
          marker.on('popupopen', bindPopupControls);
+         marker.on('popupclose', () => queueMicrotask(showAddressPreviews));
         markers.push(marker, countLabel);
       });
 
@@ -1763,7 +1977,7 @@
         const missing = rows.filter(row => !coordinate(row) && String(row.address || '').trim()).length;
         if (geocodeButton) geocodeButton.hidden = missing === 0;
         const saved = rows.filter(hasSavedLocation).length;
-        setStatus(`${rows.length} AP groups · ${saved} saved locations · ${mapped} mapped${missing ? ` · ${missing} address-only` : ''}`);
+        setStatus(`${rows.length} AP groups · ${saved} saved locations · ${mapped} mapped${missing ? ` · ${missing} awaiting address lookup` : ''}`);
       } catch (error) {
         setStatus(`Map could not load: ${error.message}`);
       } finally {
@@ -1810,36 +2024,63 @@
       }
     }
 
-    async function geocodeMissing() {
+    function showAddressPreviews() {
+      if (!addressPreviewPending || !container.isConnected || editState || locationEditState ||
+        markers.some(marker => marker.isPopupOpen?.())) return;
+      renderMarkers();
+    }
+
+    async function geocodeMissing(limit) {
+      if (refreshPromise) await refreshPromise;
+      if (!container.isConnected) return;
       const targets = rows.filter(row => !coordinate(row) && String(row.address || '').trim());
       if (!targets.length) return;
       if (geocodeButton) geocodeButton.disabled = true;
       let resolved = 0;
-      const unique = [...new Map(targets.map(row => [cacheKey(row.address), row.address])).entries()];
+      const unique = [...new Map(targets.map(row => [cacheKey(row.address), row.address])).entries()].slice(0, limit);
       setStatus(`Resolving ${unique.length} saved address${unique.length === 1 ? '' : 'es'}…`);
-      for (const [key, address] of unique.slice(0, 40)) {
+      for (const [index, [key, address]] of unique.entries()) {
+        if (!container.isConnected) return;
         try {
           const result = await geocode(address);
-          if (result) {
+          if (coordinate(result || {})) {
+            if (refreshPromise) await refreshPromise;
+            if (!container.isConnected) return;
             rows.filter(row => !coordinate(row) && cacheKey(row.address) === key).forEach(row => {
               row._mapLatitude = result.latitude;
               row._mapLongitude = result.longitude;
               row._mapFromAddress = true;
             });
             resolved += 1;
+            addressPreviewPending = true;
+            showAddressPreviews();
           }
         } catch (_) { /* keep the address in the unmapped list */ }
-        await wait(GEOCODE_DELAY_MS);
+        if (index + 1 < unique.length) await wait(GEOCODE_DELAY_MS);
       }
-      renderMarkers();
       const remaining = rows.filter(row => !coordinate(row) && String(row.address || '').trim()).length;
-      setStatus(`${resolved} address${resolved === 1 ? '' : 'es'} mapped for this view${remaining ? ` · ${remaining} still need review` : ''}`);
+      setStatus(resolved
+        ? `${resolved} address${resolved === 1 ? '' : 'es'} plotted as estimates${remaining ? ` · ${remaining} APs still awaiting lookup` : ''}`
+        : 'Address lookup returned no usable pins. Retry with Map saved addresses or place a pin manually.');
       if (geocodeButton) geocodeButton.hidden = remaining === 0;
       geocodeButton?.removeAttribute('disabled');
     }
 
-    refreshButton?.addEventListener('click', refresh);
-    geocodeButton?.addEventListener('click', geocodeMissing);
+    async function mapSavedAddresses(limit = CALIBRATION_ADDRESS_PREVIEW_LIMIT) {
+      if (geocodePromise) return geocodePromise;
+      geocodePromise = geocodeMissing(limit);
+      try {
+        await geocodePromise;
+      } finally {
+        geocodePromise = null;
+      }
+    }
+
+    refreshButton?.addEventListener('click', async () => {
+      await refresh();
+      await mapSavedAddresses();
+    });
+    geocodeButton?.addEventListener('click', () => mapSavedAddresses(40));
     let markerZoom = map.getZoom();
     map.on('zoomend', () => {
       if (map.getZoom() === markerZoom) return;
@@ -1848,7 +2089,7 @@
     });
     refresh();
     window.setTimeout(() => map.invalidateSize(), 0);
-    return { map, refresh, pickApLocation, showAssignedAddress };
+    return { map, refresh, pickApLocation, showAssignedAddress, mapSavedAddresses };
   }
 
   global.IsensixMap = { mount, mountJobs };

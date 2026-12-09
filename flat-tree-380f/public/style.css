@@ -2307,6 +2307,39 @@ table.summary tr:hover td { background: var(--bg-row-hover); }
 .map-pin-editor { position:absolute; z-index:1000; top:12px; left:50%; display:flex; flex-direction:column; gap:7px; width:min(310px,calc(100% - 24px)); padding:10px 12px; transform:translateX(-50%); border:1px solid var(--accent-light-blue); border-radius:var(--radius-md); background:var(--bg-panel); box-shadow:0 6px 22px rgba(0,0,0,.28); color:var(--text-primary); font-size:12px; }
 .map-pin-editor span { color:var(--text-muted); font-family:var(--font-mono); font-size:11px; }
 .map-pin-editor > div { display:flex; justify-content:flex-end; gap:7px; }
+.isensix-map .map-ap-pin-editor {
+  right:12px;
+  left:auto;
+  transform:none;
+  max-height:calc(100% - 24px);
+  overflow:auto;
+}
+.map-pin-placement {
+  display:grid;
+  grid-template-columns:minmax(0, 1fr) auto;
+  align-items:end;
+  gap:6px;
+  min-width:0;
+  margin:0;
+  padding:0;
+  border:0;
+}
+.map-pin-placement label { display:grid; gap:3px; min-width:0; }
+.map-pin-placement input, .map-pin-placement select {
+  width:100%;
+  min-width:0;
+  padding:5px 6px;
+  font:inherit;
+  border:1px solid var(--border);
+  border-radius:4px;
+  color:var(--text-primary);
+  background:var(--bg-input);
+}
+.map-pin-destination, .map-pin-placement-status { grid-column:1 / -1; }
+.map-pin-placement-status:empty { display:none; }
+@media (max-width:600px) {
+  .isensix-map .map-ap-pin-editor { max-height:46%; }
+}
 .map-location-editor { position:absolute; z-index:1000; top:12px; right:12px; display:flex; flex-direction:column; gap:6px; width:min(330px,calc(100% - 24px)); max-height:calc(100% - 24px); overflow:auto; padding:12px; border:1px solid var(--accent-light-blue); border-radius:var(--radius-md); background:var(--bg-panel); box-shadow:0 6px 22px rgba(0,0,0,.28); color:var(--text-primary); font-size:12px; }
 .map-location-editor > span { color:var(--text-muted); font-size:11px; }
 .map-location-editor label { display:flex; flex-direction:column; gap:3px; color:var(--text-muted); font-size:11px; }
@@ -2341,6 +2374,7 @@ table.summary tr:hover td { background: var(--bg-row-hover); }
 .calibration-map-panel .map-legend { display:flex; flex-wrap:wrap; gap:8px 18px; padding:8px 18px 2px; color:var(--text-muted); font-size:10px; }
 .calibration-map-panel .map-legend span { display:inline-flex; align-items:center; gap:5px; }
 .calibration-map-panel .map-legend-marker { display:inline-block; width:10px; height:10px; border:2px solid #d8782f; border-radius:50%; background:#f0a04b; }
+.calibration-map-panel .map-legend-estimate { border-style:dashed; }
 .calibration-map-panel .map-legend-size { display:inline-block; width:14px; height:14px; border:2px solid #d8782f; border-radius:50%; background:rgba(240,160,75,.65); }
 .map-job-pagination { display:flex; align-items:center; justify-content:space-between; gap:7px; padding-top:7px; color:var(--text-muted); font-size:10px; }
 .map-job-pagination button { padding:3px 7px; }

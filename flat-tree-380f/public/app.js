@@ -4523,7 +4523,7 @@ function buildCalibrationMapHTML() {
       </div>
       <div id="calibration-map" class="isensix-map" role="application" aria-label="Calibration map for selected servers"></div>
       <div id="calibration-map-footer">
-        <div class="map-legend" aria-label="Map legend"><span><i class="map-legend-marker"></i>Mapped location</span><span><i class="map-legend-size"></i>Marker size represents sensors</span><span>Green markers are complete for the current calibration window</span></div>
+      <div class="map-legend" aria-label="Map legend"><span><i class="map-legend-marker"></i>Mapped location</span><span><i class="map-legend-marker map-legend-estimate"></i>Address estimate</span><span><i class="map-legend-size"></i>Marker size represents sensors</span><span>Green markers are complete for the current calibration window</span></div>
         <div id="calibration-map-list" class="map-details"></div>
         <p class="map-attribution-note">Markers aggregate APs within roughly 75 meters. Address-based points are estimates; GPS coordinates are used when available.</p>
       </div>
@@ -4603,6 +4603,7 @@ function mountCalibrationMap() {
     geocode: 'calibration-map-geocode',
     jobName: jobInfo.job_name || currentCustomer || '',
     dataUrl: `${CONFIG.WORKER_URL}/map/ap-locations${serverQuery}`,
+    onApPinsSaved: rows => Promise.all([...new Set(rows.map(row => String(row.server)))].map(loadApLocations)),
     getApSensors: historicalRunId ? null : row => allSensors.filter(sensor =>
       String(sensor.server ?? '') === String(row.server ?? '') &&
       String(sensor.access_point ?? '').trim() === String(row.access_point ?? '') &&
@@ -4838,8 +4839,12 @@ serverInput.addEventListener('input', function() {
     }
 });
 
-document.querySelectorAll('.tab-btn').forEach(btn =>
-  btn.addEventListener('click', () => switchTab(btn.dataset.tab)));
+document.querySelectorAll('.tab-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    switchTab(btn.dataset.tab);
+    if (btn.dataset.tab === 'map') calibrationMapController?.mapSavedAddresses();
+  });
+});
 
 const metrics = document.getElementById('metrics');
 metrics.addEventListener('click', e => {
