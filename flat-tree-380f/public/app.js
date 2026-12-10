@@ -515,6 +515,7 @@ function setStatus(primaryText, timeString) {
 
 /* ─── Server tags ───────────────────────────────────────── */
 function renderServerTags() {
+  document.getElementById('loaded-job-notice')?.remove();
   const el = document.getElementById('server-tags');
   document.getElementById('server-input')?.classList.toggle('server-input-attention', !servers.length);
   if (!servers.length) {
@@ -5254,5 +5255,32 @@ document.addEventListener('keydown', event => {
 
 initializeDashboardAnnouncements();
 renderServerTags();
-if (servers.length > 0) siteReady.then(() => loadData()).catch(error => console.error(error));
+const requestedJob = new URLSearchParams(location.search).get('load_job');
+if (requestedJob) {
+  siteReady.then(async () => {
+    try {
+      const response = await fetch(`${CONFIG.WORKER_URL}/jobinfo/${encodeURIComponent(requestedJob)}`, { headers: siteApiHeaders() });
+      if (!response.ok) throw new Error('Unable to load the job record');
+      const job = await response.json();
+      const jobServers = [...new Set(String(job.servers || '').split(',').map(value => value.trim()).filter(Boolean))];
+      if (!jobServers.length) throw new Error('This job has no associated servers');
+      servers = jobServers;
+      saveServers();
+      renderServerTags();
+      await loadData();
+      const notice = document.createElement('div');
+      notice.id = 'loaded-job-notice';
+      notice.textContent = `Loaded job: ${job.job_name || requestedJob}`;
+      notice.setAttribute('role', 'status');
+      document.getElementById('server-tags')?.before(notice);
+      const url = new URL(location.href);
+      url.searchParams.delete('load_job');
+      history.replaceState(null, '', url);
+    } catch (error) {
+      alert(`Could not load ${requestedJob}: ${error.message}`);
+      if (servers.length) await loadData();
+      else { showEmpty(true); renderMetrics(); }
+    }
+  }).catch(error => console.error(error));
+} else if (servers.length > 0) siteReady.then(() => loadData()).catch(error => console.error(error));
 else { showEmpty(true); renderMetrics(); }

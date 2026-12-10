@@ -1030,6 +1030,7 @@
       }
     });
     sizeReadOnlyTextareas();
+    $('view-calibration-job').hidden = editing || !state.selected?.job_name;
     $('edit-btn').hidden = editing;
     $('save-btn').hidden = !editing;
     $('cancel-btn').textContent = editing ? 'Cancel edits' : 'Close';
@@ -1038,6 +1039,7 @@
 
   async function openJob(jobName) {
     openDrawer();
+    $('view-calibration-job').hidden = true;
     $('drawer-title').textContent = jobName;
     $('job-form-content').innerHTML = '<div class="jobs-empty">Loading job details…</div>';
     try {
@@ -1180,6 +1182,37 @@
   $('new-job-btn').addEventListener('click', () => requireEditor(openNewJob));
   $('edit-btn').addEventListener('click', () => requireEditor(() => setEditing(true)));
   $('job-form').addEventListener('submit', saveJob);
+  const drawerResize = $('drawer-resize');
+  const drawer = $('job-drawer');
+  function resizeDrawer(width) {
+    const minimum = Math.min(420, window.innerWidth);
+    const maximum = Math.max(minimum, window.innerWidth - 24);
+    drawer.style.width = `${Math.max(minimum, Math.min(maximum, width))}px`;
+  }
+  drawerResize.addEventListener('pointerdown', event => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    drawerResize.setPointerCapture(event.pointerId);
+  });
+  drawerResize.addEventListener('pointermove', event => {
+    if (drawerResize.hasPointerCapture(event.pointerId)) resizeDrawer(window.innerWidth - event.clientX);
+  });
+  drawerResize.addEventListener('keydown', event => {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    event.preventDefault();
+    resizeDrawer(drawer.getBoundingClientRect().width + (event.key === 'ArrowLeft' ? 30 : -30));
+  });
+  window.addEventListener('resize', () => {
+    if (window.innerWidth <= 700) drawer.style.width = '';
+    else if (drawer.style.width) resizeDrawer(parseFloat(drawer.style.width));
+  });
+  $('view-calibration-job').addEventListener('click', () => {
+    if (!String(state.selected?.servers || '').split(',').some(server => server.trim())) {
+      showDrawerMessage('This job has no associated servers. Add servers to Job Info first.');
+      return;
+    }
+    location.href = `./?load_job=${encodeURIComponent(state.selected.job_name)}`;
+  });
   $('cancel-btn').addEventListener('click', () => state.editing ? renderForm(state.selected, false) : closeDrawer());
   $('drawer-close').addEventListener('click', () => closeDrawer());
   $('drawer-backdrop').addEventListener('click', () => closeDrawer());

@@ -393,6 +393,19 @@ export default function JobInfoPanel({
                     <i className="ti ti-calendar-down" aria-hidden="true" /> Export
                   </button>
                 )}
+                {!loading && !jobInfo && String(selectedEvent.event_type || '').toLowerCase() === 'calibration' && (
+                  <span style={{ fontSize: 12 }}>Link Job Info to view in calibration overview</span>
+                )}
+                {jobInfo && String(selectedEvent.event_type || '').toLowerCase() === 'calibration' && (
+                  String(jobInfo.servers || '').split(',').some(server => server.trim()) ? (
+                    <a href={`../?load_job=${encodeURIComponent(jobInfo.job_name || selectedEvent.title)}`}
+                      style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 4,
+                        border: '0.5px solid var(--cal-info-border)', borderRadius: 4,
+                        background: 'var(--cal-info-bg)', color: 'var(--cal-accent)',
+                        padding: '3px 7px', fontSize: 12, textDecoration: 'none', whiteSpace: 'nowrap' }}>
+                      <i className="ti ti-external-link" aria-hidden="true" /> View Calibration Overview</a>
+                  ) : <span style={{ fontSize: 12 }}>No servers associated with this job</span>
+                )}
                 {jobInfo && (
                   <a href={`../jobs.html?job=${encodeURIComponent(jobInfo.job_name || selectedEvent.title)}`}
                     target="_blank" rel="noreferrer"
