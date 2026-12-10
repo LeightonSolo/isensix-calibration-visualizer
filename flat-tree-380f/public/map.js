@@ -487,7 +487,7 @@
     const sensorControl = canShowSensors
       ? `<button type="button" class="map-ap-sensor-toggle" data-map-ap-sensors="${escapeHtml(adjustKey)}" aria-haspopup="dialog">View ${sensorLabel}</button>`
       : sensorLabel;
-    const matchHint = match ? `<span class="map-ap-search-match">${match.count} matching sensor${match.count === 1 ? '' : 's'}${match.example ? ` &middot; ${escapeHtml(match.example)}` : ''}</span>` : '';
+    const matchHint = match ? `<span class="map-ap-search-match">${escapeHtml(apSensorMatchText(match))}</span>` : '';
     return `<details class="map-ap-details">
       <summary><span class="map-ap-summary-name">${escapeHtml(row.access_point)}${matchHint}</span><span class="map-ap-summary-count">${sensorLabel}</span></summary>
       <div class="map-ap-detail-body">
@@ -503,7 +503,11 @@
     </details>`;
   }
 
-  function dashboardApResults(group, page, options, { query = '', sensors = [], loading = false, failed = false } = {}) {
+  function apSensorMatchText({ count, example }) {
+    return `${count} matching sensor${count === 1 ? '' : 's'}${example ? ` · ${example}` : ''}`;
+  }
+
+  function matchApSearch(rows, { query = '', sensors = [] } = {}) {
     const sensorMatches = new Map();
     if (query) {
       for (const sensor of sensors) {
@@ -514,8 +518,63 @@
         sensorMatches.get(key).count++;
       }
     }
-    const results = query ? group.rows.filter(row => sensorMatches.has(rowKey(row)) ||
-      [row.access_point, `SID ${row.server}`].some(value => String(value ?? '').toLowerCase().includes(query))) : group.rows;
+    const results = query ? rows.filter(row => sensorMatches.has(rowKey(row)) ||
+      [row.access_point, `SID ${row.server}`].some(value => String(value ?? '').toLowerCase().includes(query))) : rows;
+    return { results, sensorMatches };
+  }
+
+  function apSearchMessage(count, { query, loading, failed }, canSearchSensors) {
+    if (!query) return '';
+    const matching = `${count} matching AP${count === 1 ? '' : 's'}`;
+    if (loading) return `${matching} · Searching sensors…`;
+    if (failed) return `${matching} · Sensor search unavailable. Edit your search to retry.`;
+    if (count) return matching;
+    return canSearchSensors ? 'No matching APs or sensors.' : 'No matching APs.';
+  }
+
+  function createApSearch(fetchSensors, getRows, onChange) {
+    const state = {};
+    let timer;
+    let pending;
+
+    async function loadSensors() {
+      const request = new AbortController();
+      pending = request;
+      try {
+        const sensors = await fetchSensors(getRows(), request.signal);
+        if (pending === request) state.sensors = sensors;
+      } catch (_) {
+        if (pending === request) state.failed = true;
+      } finally {
+        if (pending === request) {
+          pending = null;
+          state.loading = false;
+          if (state.query) onChange();
+        }
+      }
+    }
+
+    function update(query) {
+      state.query = query.trim().toLowerCase();
+      state.failed = false;
+      clearTimeout(timer);
+      state.loading = Boolean(state.query && fetchSensors && !state.sensors && getRows().length);
+      if (state.loading && !pending) timer = setTimeout(loadSensors, 220);
+      onChange();
+    }
+
+    function reset() {
+      clearTimeout(timer);
+      pending?.abort();
+      pending = null;
+      Object.assign(state, { query: '', sensors: undefined, loading: false, failed: false });
+    }
+
+    return { state, update, reset };
+  }
+
+  function dashboardApResults(group, page, options, search = {}) {
+    const { results, sensorMatches } = matchApSearch(group.rows, search);
     const pageSize = 5;
     const pageCount = Math.max(1, Math.ceil(results.length / pageSize));
     const currentPage = Math.min(Math.max(0, Number(page) || 0), pageCount - 1);
@@ -527,10 +586,7 @@
     ).join('');
     const pagination = pageCount > 1
       ? `<div class="map-job-pagination"><button type="button" data-map-page="${currentPage - 1}" ${currentPage === 0 ? 'disabled' : ''}>Previous</button><span>APs ${currentPage * pageSize + 1}-${Math.min(results.length, (currentPage + 1) * pageSize)} of ${results.length}</span><button type="button" data-map-page="${currentPage + 1}" ${currentPage >= pageCount - 1 ? 'disabled' : ''}>Next</button></div>` : '';
-    const count = `${results.length} matching AP${results.length === 1 ? '' : 's'}`;
-    const message = !query ? '' : loading ? `${count} · Searching sensors…`
-      : failed ? `${count} · Sensor search unavailable. Edit your search to retry.`
-        : results.length ? count : options.fetchApSensors ? 'No matching APs or sensors.' : 'No matching APs.';
+    const message = apSearchMessage(results.length, search, Boolean(options.fetchApSensors));
     return `<div data-map-popup-page><div class="map-ap-search-status" role="status">${message}</div>${jobSections}${pagination}</div>`;
   }
 
@@ -1623,6 +1679,10 @@
     const selectedApKeys = new Set();
     const jobDestinations = new Map();
     const batchLimit = 250;
+    let unmappedRows = [];
+    let unmappedSearchInput = '';
+    const unmappedSearch = createApSearch(options.fetchApSensors,
+      () => unmappedRows.filter(row => String(row.access_point || '').trim()), applyUnmappedSearch);
 
     function setStatus(message) { if (status) status.textContent = message; }
 
@@ -1899,14 +1959,40 @@
       const button = list.querySelector('[data-map-place-selected]');
       if (!button) return;
       button.disabled = selected.length === 0;
-      button.textContent = selected.length ? `Place ${selected.length} selected AP${selected.length === 1 ? '' : 's'}` : 'Place selected APs';
+      button.classList.toggle('primary', selected.length > 1);
+      button.textContent = selected.length ? `Place ${selected.length} AP${selected.length === 1 ? '' : 's'}` : 'Place selected APs';
       list.querySelectorAll('[data-map-select-ap]').forEach(input => {
         input.checked = selectedApKeys.has(input.value);
         input.disabled = !input.checked && (selected.length >= batchLimit ||
           Boolean(scope && apJobScope(selectable.get(input.value)) !== scope));
       });
-      list.querySelector('[data-map-ap-selection-status]').textContent = selected.length === batchLimit
-        ? `Select up to ${batchLimit} APs at a time.` : 'Select APs from one job to place them together.';
+      updateApSelectionStatus();
+    }
+
+    function updateApSelectionStatus() {
+      const status = list.querySelector('[data-map-ap-selection-status]');
+      if (!status) return;
+      const hiddenSelected = list.querySelectorAll('.map-unmapped-row[hidden] input[data-map-select-ap]:checked').length;
+      status.textContent = hiddenSelected ? `${hiddenSelected} selected outside this search.`
+        : selectedApKeys.size === batchLimit ? `Select up to ${batchLimit} APs at a time.` : 'Select APs from one job to place them together.';
+    }
+
+    function applyUnmappedSearch() {
+      const status = list?.querySelector('[data-map-unmapped-search-status]');
+      if (!status || !container.isConnected) return;
+      const { results, sensorMatches } = matchApSearch(unmappedRows, unmappedSearch.state);
+      const matchingKeys = new Set(results.map(row => encodeURIComponent(rowKey(row))));
+      const hintsByKey = new Map([...sensorMatches].map(([key, match]) => [encodeURIComponent(key), match]));
+      list.querySelectorAll('[data-map-unmapped-key]').forEach(element => {
+        const key = element.dataset.mapUnmappedKey;
+        element.hidden = !matchingKeys.has(key);
+        const match = hintsByKey.get(key);
+        const hint = element.querySelector('.map-ap-search-match');
+        hint.textContent = match ? apSensorMatchText(match) : '';
+        hint.hidden = !match;
+      });
+      status.textContent = apSearchMessage(results.length, unmappedSearch.state, Boolean(options.fetchApSensors));
+      updateApSelectionStatus();
     }
 
     function renderList() {
@@ -1915,6 +2001,10 @@
       const missing = rows.filter(row => !coordinate(row) && String(row.address || '').trim());
       const noAddress = rows.filter(row => !coordinate(row) && !String(row.address || '').trim());
       const unmapped = rows.filter(row => !coordinate(row));
+      const searchScopeChanged = unmapped.length !== unmappedRows.length ||
+        unmapped.some((row, index) => rowKey(row) !== rowKey(unmappedRows[index]));
+      if (searchScopeChanged) unmappedSearch.reset();
+      unmappedRows = unmapped;
       const saved = rows.filter(hasSavedLocation);
       const selectable = new Map(unmapped.filter(row => {
         const name = String(row.access_point || '').trim();
@@ -1925,6 +2015,10 @@
       }
       if (new Set([...selectedApKeys].map(key => apJobScope(selectable.get(key)))).size > 1) selectedApKeys.clear();
       const scrollTop = list.querySelector('.map-unmapped-list')?.scrollTop || 0;
+      const searchLabel = options.fetchApSensors ? 'Search APs or sensors' : 'Search APs';
+      const previousSearchInput = list.querySelector('[data-map-unmapped-search]');
+      const wasSearching = previousSearchInput && document.activeElement === previousSearchInput;
+      const caret = wasSearching ? [previousSearchInput.selectionStart, previousSearchInput.selectionEnd] : null;
       list.innerHTML = `<div class="map-summary">
         <span><strong>${rows.length}</strong> AP groups</span>
         <span><strong>${saved.length}</strong> saved locations</span>
@@ -1935,16 +2029,20 @@
       </div>${unmapped.length ? `<div class="map-unmapped-heading"><strong>APs without a map pin</strong>
         ${selectable.size ? `<div><span data-map-ap-selection-status role="status"></span>
           <button type="button" data-map-place-selected>Place selected APs</button></div>` : ''}
+      </div><div class="map-unmapped-search-bar">
+        <input class="map-ap-search" data-map-unmapped-search type="search" aria-label="${searchLabel}" placeholder="${searchLabel}" autocomplete="off">
+        <span class="map-ap-search-status" data-map-unmapped-search-status role="status"></span>
       </div><div class="map-unmapped-list">${unmapped.map(row => {
         const accessPoint = String(row.access_point || '').trim();
         const key = encodeURIComponent(rowKey(row));
         const editable = selectable.has(key);
-        return `<div class="map-unmapped-row">
+        return `<div class="map-unmapped-row" data-map-unmapped-key="${escapeHtml(key)}">
           ${editable ? `<input type="checkbox" data-map-select-ap value="${escapeHtml(key)}" aria-label="Select ${escapeHtml(accessPoint)} on SID ${escapeHtml(row.server)}">` : ''}
           <div class="map-unmapped-main">
             <strong>${escapeHtml(row.server)} · ${escapeHtml(accessPoint || 'No access point')}</strong>
             <span>${escapeHtml(String(row.address || '').trim() || 'No address entered')}</span>
             <span class="map-unmapped-meta">${Number(row.sensor_count) || 0} sensors · ${Number(row.remaining) || 0} remaining</span>
+            <span class="map-ap-search-match" hidden></span>
           </div>
           ${editable
             ? `<button type="button" data-map-edit-ap="${escapeHtml(key)}">Edit AP location</button>`
@@ -1953,6 +2051,21 @@
       }).join('')}</div>` : '<div class="map-unmapped-list"><strong>All AP groups have map pins.</strong></div>'}`;
       list.querySelector('.map-unmapped-list').scrollTop = scrollTop;
       updateApSelection(selectable);
+      const searchInput = list.querySelector('[data-map-unmapped-search]');
+      if (searchInput) {
+        searchInput.value = unmappedSearchInput;
+        searchInput.addEventListener('input', () => {
+          unmappedSearchInput = searchInput.value;
+          list.querySelector('.map-unmapped-list').scrollTop = 0;
+          unmappedSearch.update(unmappedSearchInput);
+        });
+        if (searchScopeChanged) unmappedSearch.update(unmappedSearchInput);
+        else applyUnmappedSearch();
+        if (caret) {
+          searchInput.focus({ preventScroll: true });
+          searchInput.setSelectionRange(...caret);
+        }
+      }
       list.querySelectorAll('[data-map-select-ap]').forEach(input => {
         input.addEventListener('change', () => {
           if (input.checked) selectedApKeys.add(input.value);
@@ -2020,9 +2133,10 @@
           ? locationIds[0]
           : null;
         let popupPage = 0;
-        let search = {};
-        let searchTimer;
-        let sensorRequest;
+        const search = createApSearch(options.fetchApSensors, () => group.rows, () => {
+          popupPage = 0;
+          renderApPage();
+        });
          const marker = global.L.circleMarker(group.point, {
            radius: markerRadius(totalSensors, 26),
           className: `map-calibration-marker map-status-${markerStatus}`,
@@ -2035,30 +2149,8 @@
         function renderApPage() {
           const page = marker.getPopup()?.getElement()?.querySelector('[data-map-popup-page]');
           if (!page) return;
-          page.outerHTML = dashboardApResults(group, popupPage, options, search);
+          page.outerHTML = dashboardApResults(group, popupPage, options, search.state);
           bindPopupControls();
-        }
-
-        async function loadSearchSensors() {
-          const request = new AbortController();
-          sensorRequest = request;
-          try {
-            const sensors = await options.fetchApSensors(group.rows, request.signal);
-            if (request.signal.aborted) return;
-            search.sensors = sensors;
-          } catch (_) {
-            if (request.signal.aborted) return;
-            search.failed = true;
-          } finally {
-            if (sensorRequest === request) {
-              sensorRequest = null;
-              search.loading = false;
-              if (search.query) {
-                popupPage = 0;
-                renderApPage();
-              }
-            }
-          }
         }
 
          const bindPopupControls = () => {
@@ -2068,15 +2160,7 @@
           if (input && input.dataset.mapBound !== 'true') {
             input.dataset.mapBound = 'true';
             input.addEventListener('keydown', event => event.stopPropagation());
-            input.addEventListener('input', () => {
-              search.query = input.value.trim().toLowerCase();
-              search.failed = false;
-              popupPage = 0;
-              clearTimeout(searchTimer);
-              search.loading = Boolean(search.query && options.fetchApSensors && !search.sensors);
-              if (search.loading && !sensorRequest) searchTimer = setTimeout(loadSearchSensors, 220);
-              renderApPage();
-            });
+            input.addEventListener('input', () => search.update(input.value));
           }
            popupRoot?.querySelectorAll('[data-map-page]').forEach(button => {
              if (button.dataset.mapBound === 'true') return;
@@ -2145,10 +2229,7 @@
          };
          marker.on('popupopen', bindPopupControls);
          marker.on('popupclose', () => {
-           clearTimeout(searchTimer);
-           sensorRequest?.abort();
-           sensorRequest = null;
-           search = {};
+           search.reset();
            popupPage = 0;
            marker.setPopupContent(buildDashboardPopup(group, options));
            queueMicrotask(showAddressPreviews);
@@ -2184,6 +2265,8 @@
         const payload = await response.json();
         if (!container.isConnected || rollingDays !== options.rollingDays()) return;
         jobDestinations.clear();
+        unmappedSearch.reset();
+        unmappedRows = [];
         rows = Array.isArray(payload) ? payload : (payload.rows || []);
         rows.forEach(row => {
           if (coordinate(row)) return;
