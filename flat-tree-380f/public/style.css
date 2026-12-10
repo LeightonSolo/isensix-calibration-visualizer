@@ -2326,6 +2326,11 @@ table.summary tr:hover td { background: var(--bg-row-hover); }
 .map-ap-details[open] summary::before { content:'−'; }
 .map-ap-summary-name { flex:1; color:var(--accent-light-blue); font-weight:600; }
 .map-ap-summary-count { color:var(--text-muted); font-size:11px; white-space:nowrap; }
+.map-ap-search { box-sizing:border-box; width:100%; padding:5px 7px; border:1px solid var(--border); border-radius:4px; background:var(--bg-input); color:var(--text-primary); font:inherit; }
+.map-ap-search:focus-visible { outline:2px solid var(--accent-blue); outline-offset:1px; }
+.map-ap-search-status, .map-ap-search-match { color:var(--text-muted); font-size:11px; }
+.map-ap-search-status:not(:empty) { margin-top:5px; }
+.map-ap-search-match { display:block; font-weight:400; overflow-wrap:anywhere; }
 .map-ap-detail-body { padding:5px 5px 2px 17px; line-height:1.35; }
 .map-ap-sensor-toggle { padding:0; border:0; background:transparent; color:var(--accent-light-blue); font:inherit; text-decoration:underline; text-underline-offset:2px; }
 .map-location-sensor-link { align-self:flex-start; font-weight:700; text-align:left; }

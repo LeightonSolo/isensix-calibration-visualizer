@@ -2605,6 +2605,21 @@ function openApDetails(accessPoint, server = null) {
   document.getElementById('zone-detail-close')?.focus();
 }
 
+async function fetchMapApSensors(rows, signal) {
+  const response = await fetch(`${CONFIG.WORKER_URL}/map/ap-sensors`, {
+    method: 'POST',
+    headers: siteApiHeaders({ 'Content-Type': 'application/json' }),
+    signal,
+    body: JSON.stringify({ aps: rows.map(({ server, access_point }) => ({
+      server: String(server), access_point: String(access_point),
+    })) }),
+  });
+  if (!response.ok) throw new Error(`Could not load sensors (${response.status}).`);
+  const sensors = await response.json();
+  if (!Array.isArray(sensors)) throw new Error('Invalid sensor response.');
+  return sensors;
+}
+
 async function openMapSensorDetails(rows, trigger, isLocation) {
   if (historicalRunId || !rows.length) return;
   const modal = document.getElementById('zone-detail-modal');
@@ -2624,16 +2639,7 @@ async function openMapSensorDetails(rows, trigger, isLocation) {
   replaceTableMarkup(body, '<div class="server-overview-empty" role="status">Loading sensors…</div>', false);
   document.getElementById('zone-detail-close').focus();
   try {
-    const response = await fetch(`${CONFIG.WORKER_URL}/map/ap-sensors`, {
-      method: 'POST',
-      headers: siteApiHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ aps: rows.map(({ server, access_point }) => ({
-        server: String(server), access_point: String(access_point),
-      })) }),
-    });
-    if (!response.ok) throw new Error(`Could not load sensors (${response.status}).`);
-    const sensors = await response.json();
-    if (!Array.isArray(sensors)) throw new Error('Invalid sensor response.');
+    const sensors = await fetchMapApSensors(rows);
     if (activeMapSensorDetails !== state) return;
     state.sensors = sensors;
     document.getElementById('zone-hide-calibrated').disabled = !sensors.length;
@@ -4788,6 +4794,7 @@ function mountCalibrationMap() {
     rollingDays: () => CONFIG.ROLLING_DAYS,
     onApPinsSaved: rows => Promise.all([...new Set(rows.map(row => String(row.server)))].map(loadApLocations)),
     onViewSensors: historicalRunId ? null : openMapSensorDetails,
+    fetchApSensors: historicalRunId ? null : fetchMapApSensors,
     onEditAp: async (row, destinations) => {
       const server = String(row.server || '').trim();
       const accessPoint = String(row.access_point || '').trim();

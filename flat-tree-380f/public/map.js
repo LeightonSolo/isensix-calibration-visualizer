@@ -465,7 +465,7 @@
     });
   }
 
-  function buildPopup(row, groupedCount = 1, fallbackJobName = '', includeJobName = true, showSensorList = false) {
+  function buildPopup(row, groupedCount = 1, fallbackJobName = '', includeJobName = true, showSensorList = false, match = null) {
     const location = [row.address, row.floor && `Floor ${row.floor}`, row.room && `Room ${row.room}`]
       .filter(Boolean).join(' · ');
     const jobName = String(row.job_name || row.server_customer || fallbackJobName || '').trim();
@@ -487,8 +487,9 @@
     const sensorControl = canShowSensors
       ? `<button type="button" class="map-ap-sensor-toggle" data-map-ap-sensors="${escapeHtml(adjustKey)}" aria-haspopup="dialog">View ${sensorLabel}</button>`
       : sensorLabel;
+    const matchHint = match ? `<span class="map-ap-search-match">${match.count} matching sensor${match.count === 1 ? '' : 's'}${match.example ? ` &middot; ${escapeHtml(match.example)}` : ''}</span>` : '';
     return `<details class="map-ap-details">
-      <summary><span class="map-ap-summary-name">${escapeHtml(row.access_point)}</span><span class="map-ap-summary-count">${sensorLabel}</span></summary>
+      <summary><span class="map-ap-summary-name">${escapeHtml(row.access_point)}${matchHint}</span><span class="map-ap-summary-count">${sensorLabel}</span></summary>
       <div class="map-ap-detail-body">
         ${includeJobName && jobName ? `<div class="map-job-name">${escapeHtml(jobName)}</div>` : ''}
         ${serverLinkHtml(row.server, row.server_hostname)} · ${sensorControl}<br>
@@ -502,11 +503,48 @@
     </details>`;
   }
 
-  function buildDashboardPopup(group, page = 0, options = {}) {
+  function dashboardApResults(group, page, options, { query = '', sensors = [], loading = false, failed = false } = {}) {
+    const sensorMatches = new Map();
+    if (query) {
+      for (const sensor of sensors) {
+        const fields = [sensor.sensor_name, sensor.zone];
+        if (!fields.some(value => String(value ?? '').toLowerCase().includes(query))) continue;
+        const key = rowKey({ server: sensor.server, access_point: String(sensor.access_point ?? '').trim() });
+        if (!sensorMatches.has(key)) sensorMatches.set(key, { count: 0, example: fields.filter(Boolean).join(' · ') });
+        sensorMatches.get(key).count++;
+      }
+    }
+    const results = query ? group.rows.filter(row => sensorMatches.has(rowKey(row)) ||
+      [row.access_point, `SID ${row.server}`].some(value => String(value ?? '').toLowerCase().includes(query))) : group.rows;
     const pageSize = 5;
-    const pageCount = Math.max(1, Math.ceil(group.rows.length / pageSize));
+    const pageCount = Math.max(1, Math.ceil(results.length / pageSize));
     const currentPage = Math.min(Math.max(0, Number(page) || 0), pageCount - 1);
-    const pageRows = group.rows.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
+    const pageRows = results.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
+    const canViewSensors = typeof options.onViewSensors === 'function';
+    const rowsByJob = dashboardRowsByJob(pageRows, options.jobName);
+    const jobSections = [...rowsByJob.entries()].map(([jobName, rowsForJob]) =>
+      `<div class="map-job-section">${rowsByJob.size > 1 ? `<strong class="map-job-name">${escapeHtml(jobName)}</strong>` : ''}${rowsForJob.map(row => buildPopup(row, group.rows.length, '', false, canViewSensors, sensorMatches.get(rowKey(row)))).join('<hr>')}</div>`
+    ).join('');
+    const pagination = pageCount > 1
+      ? `<div class="map-job-pagination"><button type="button" data-map-page="${currentPage - 1}" ${currentPage === 0 ? 'disabled' : ''}>Previous</button><span>APs ${currentPage * pageSize + 1}-${Math.min(results.length, (currentPage + 1) * pageSize)} of ${results.length}</span><button type="button" data-map-page="${currentPage + 1}" ${currentPage >= pageCount - 1 ? 'disabled' : ''}>Next</button></div>` : '';
+    const count = `${results.length} matching AP${results.length === 1 ? '' : 's'}`;
+    const message = !query ? '' : loading ? `${count} · Searching sensors…`
+      : failed ? `${count} · Sensor search unavailable. Edit your search to retry.`
+        : results.length ? count : options.fetchApSensors ? 'No matching APs or sensors.' : 'No matching APs.';
+    return `<div data-map-popup-page><div class="map-ap-search-status" role="status">${message}</div>${jobSections}${pagination}</div>`;
+  }
+
+  function dashboardRowsByJob(rows, fallbackName) {
+    const rowsByJob = new Map();
+    for (const row of rows) {
+      const name = String(row.job_name || row.server_customer || fallbackName || '').trim() || 'Unassigned job';
+      if (!rowsByJob.has(name)) rowsByJob.set(name, []);
+      rowsByJob.get(name).push(row);
+    }
+    return rowsByJob;
+  }
+
+  function buildDashboardPopup(group, options = {}) {
     const summary = groupSummary(group.rows);
     const totalSensors = summary.sensorCount;
     const status = calibrationMarkerStatus(summary);
@@ -522,25 +560,14 @@
       ? locationIds[0]
       : null;
     const groupAdjust = canBulkMoveRows(group.rows, coordinate)
-      ? `<button type="button" class="map-pin-adjust" data-map-adjust-group="true">Move all ${group.rows.length} APs from this location</button>`
+      ? `<button type="button" class="map-pin-adjust" data-map-adjust-group="true">Move all ${group.rows.length} APs at this location</button>`
       : '';
     const groupLocationAction = `<button type="button" class="map-location-edit" data-map-location-group="true">${sharedLocationId ? 'Edit location details' : 'Create location details'}</button>`;
     const sharedLocationDetails = sharedLocationId ? locationDetailsHtml(group.rows[0]) : '';
-    const rowsByJob = new Map();
-    pageRows.forEach(row => {
-      const name = String(row.job_name || row.server_customer || options.jobName || '').trim() || 'Unassigned job';
-      if (!rowsByJob.has(name)) rowsByJob.set(name, []);
-      rowsByJob.get(name).push(row);
-    });
-    const jobNames = [...rowsByJob.keys()];
+    const jobNames = [...dashboardRowsByJob(group.rows, options.jobName).keys()];
     const groupJobName = jobNames.length === 1 ? jobNames[0] : '';
-    const jobSections = [...rowsByJob.entries()].map(([jobName, rowsForJob]) =>
-      `<div class="map-job-section">${jobNames.length > 1 ? `<strong class="map-job-name">${escapeHtml(jobName)}</strong>` : ''}${rowsForJob.map(row => buildPopup(row, group.rows.length, '', false, canViewSensors)).join('<hr>')}</div>`
-    ).join('');
-    const pagination = pageCount > 1
-      ? `<div class="map-job-pagination"><button type="button" data-map-page="${currentPage - 1}" ${currentPage === 0 ? 'disabled' : ''}>Previous</button><span>APs ${currentPage * pageSize + 1}-${Math.min(group.rows.length, (currentPage + 1) * pageSize)} of ${group.rows.length}</span><button type="button" data-map-page="${currentPage + 1}" ${currentPage >= pageCount - 1 ? 'disabled' : ''}>Next</button></div>`
-      : '';
-    return `<div class="map-location-summary">${groupJobName ? `<strong class="map-job-name">${escapeHtml(groupJobName)}</strong>` : jobNames.length > 1 ? `<strong class="map-job-name">${jobNames.length} jobs at this location</strong>` : ''}${sharedLocationId && group.rows[0].location_name ? `<strong class="map-location-name">${escapeHtml(group.rows[0].location_name)}</strong>` : ''}${sharedLocationDetails}${locationSensorLink}<span>${group.rows.length} AP${group.rows.length === 1 ? '' : 's'} &middot; ${calibrationCountsHtml(summary)}</span>${completion}<div class="map-location-actions">${groupLocationAction}${groupAdjust}</div></div><div data-map-popup-page>${jobSections}${pagination}</div>`;
+    const searchLabel = options.fetchApSensors ? 'Search APs or sensors' : 'Search APs';
+    return `<div class="map-location-summary">${groupJobName ? `<strong class="map-job-name">${escapeHtml(groupJobName)}</strong>` : jobNames.length > 1 ? `<strong class="map-job-name">${jobNames.length} jobs at this location</strong>` : ''}${sharedLocationId && group.rows[0].location_name ? `<strong class="map-location-name">${escapeHtml(group.rows[0].location_name)}</strong>` : ''}${sharedLocationDetails}${locationSensorLink}<span>${group.rows.length} AP${group.rows.length === 1 ? '' : 's'} &middot; ${calibrationCountsHtml(summary)}</span>${completion}<div class="map-location-actions">${groupLocationAction}${groupAdjust}</div></div><input class="map-ap-search" data-map-ap-search type="search" aria-label="${searchLabel}" placeholder="${searchLabel}" autocomplete="off">${dashboardApResults(group, 0, options)}`;
   }
 
   function calibrationCountsHtml({ calibrated, exceptions, remaining }) {
@@ -1986,42 +2013,71 @@
           points.reduce((sum, point) => sum + point[1], 0) / points.length,
         ];
         const summary = groupSummary(group.rows);
-        const { sensorCount: totalSensors, remaining: totalRemaining, calibrated: totalCalibrated } = summary;
+        const totalSensors = summary.sensorCount;
         const markerStatus = calibrationMarkerStatus(summary);
         const locationIds = [...new Set(group.rows.map(row => Number(row.location_id)).filter(id => Number.isInteger(id) && id > 0))];
         const sharedLocationId = locationIds.length === 1 && group.rows.every(row => Number(row.location_id) === locationIds[0])
           ? locationIds[0]
           : null;
-        const groupAdjust = canBulkMoveRows(group.rows, coordinate)
-          ? `<button type="button" class="map-pin-adjust" data-map-adjust-group="true">Move all ${group.rows.length} APs from this location</button>`
-          : '';
-        const groupLocationAction = `<button type="button" class="map-location-edit" data-map-location-group="true">${sharedLocationId ? 'Edit location details' : 'Create location details'}</button>`;
-        const sharedLocationDetails = sharedLocationId ? locationDetailsHtml(group.rows[0]) : '';
-        const rowsByJob = new Map();
-        group.rows.forEach(row => {
-          const name = String(row.job_name || row.server_customer || options.jobName || '').trim() || 'Unassigned job';
-          if (!rowsByJob.has(name)) rowsByJob.set(name, []);
-          rowsByJob.get(name).push(row);
-        });
-        const jobNames = [...rowsByJob.keys()];
-        const groupJobName = jobNames.length === 1 ? jobNames[0] : '';
-        const jobSections = [...rowsByJob.entries()].map(([jobName, rowsForJob]) =>
-          `<div class="map-job-section">${jobNames.length > 1 ? `<strong class="map-job-name">${escapeHtml(jobName)}</strong>` : ''}${rowsForJob.map(row => buildPopup(row, 1, '', false)).join('<hr>')}</div>`
-        ).join('');
-        const popup = `<div class="map-location-summary">${groupJobName ? `<strong class="map-job-name">${escapeHtml(groupJobName)}</strong>` : jobNames.length > 1 ? `<strong class="map-job-name">${jobNames.length} jobs at this location</strong>` : ''}${sharedLocationId && group.rows[0].location_name ? `<strong class="map-location-name">${escapeHtml(group.rows[0].location_name)}</strong>` : ''}${sharedLocationDetails}<strong>${totalSensors} sensors at this location</strong><span>${group.rows.length} AP${group.rows.length === 1 ? '' : 's'} · ${totalCalibrated} calibrated · ${totalRemaining} remaining</span><div class="map-location-actions">${groupLocationAction}${groupAdjust}</div></div>${jobSections}`;
-         let popupPage = 0;
+        let popupPage = 0;
+        let search = {};
+        let searchTimer;
+        let sensorRequest;
          const marker = global.L.circleMarker(group.point, {
            radius: markerRadius(totalSensors, 26),
           className: `map-calibration-marker map-status-${markerStatus}`,
           fillOpacity: 0.82, weight: 2,
            dashArray: group.rows.some(row => row._mapFromAddress || row.ap_location_source === 'address_geocode') ? '4 3' : undefined,
-           }).addTo(map).bindPopup(buildDashboardPopup(group, popupPage, options)).bindTooltip(`${totalSensors.toLocaleString()} sensors &middot; ${CALIBRATION_MARKER_LABELS[markerStatus]}`, {
+           }).addTo(map).bindPopup(buildDashboardPopup(group, options)).bindTooltip(`${totalSensors.toLocaleString()} sensors &middot; ${CALIBRATION_MARKER_LABELS[markerStatus]}`, {
              direction: 'top', className: 'map-sensor-tooltip', offset: [0, -8],
            });
            const countLabel = addMarkerCountLabel(map, group.point, totalSensors);
+        function renderApPage() {
+          const page = marker.getPopup()?.getElement()?.querySelector('[data-map-popup-page]');
+          if (!page) return;
+          page.outerHTML = dashboardApResults(group, popupPage, options, search);
+          bindPopupControls();
+        }
+
+        async function loadSearchSensors() {
+          const request = new AbortController();
+          sensorRequest = request;
+          try {
+            const sensors = await options.fetchApSensors(group.rows, request.signal);
+            if (request.signal.aborted) return;
+            search.sensors = sensors;
+          } catch (_) {
+            if (request.signal.aborted) return;
+            search.failed = true;
+          } finally {
+            if (sensorRequest === request) {
+              sensorRequest = null;
+              search.loading = false;
+              if (search.query) {
+                popupPage = 0;
+                renderApPage();
+              }
+            }
+          }
+        }
+
          const bindPopupControls = () => {
           const popupRoot = marker.getPopup()?.getElement();
            if (popupRoot && global.L.DomEvent?.disableClickPropagation) global.L.DomEvent.disableClickPropagation(popupRoot);
+          const input = popupRoot?.querySelector('[data-map-ap-search]');
+          if (input && input.dataset.mapBound !== 'true') {
+            input.dataset.mapBound = 'true';
+            input.addEventListener('keydown', event => event.stopPropagation());
+            input.addEventListener('input', () => {
+              search.query = input.value.trim().toLowerCase();
+              search.failed = false;
+              popupPage = 0;
+              clearTimeout(searchTimer);
+              search.loading = Boolean(search.query && options.fetchApSensors && !search.sensors);
+              if (search.loading && !sensorRequest) searchTimer = setTimeout(loadSearchSensors, 220);
+              renderApPage();
+            });
+          }
            popupRoot?.querySelectorAll('[data-map-page]').forEach(button => {
              if (button.dataset.mapBound === 'true') return;
              button.dataset.mapBound = 'true';
@@ -2030,13 +2086,7 @@
                 event.stopPropagation();
                 global.L.DomEvent?.stopPropagation(event);
                popupPage = Number(button.getAttribute('data-map-page')) || 0;
-                const currentPage = marker.getPopup()?.getElement()?.querySelector('[data-map-popup-page]');
-                if (!currentPage) return;
-                const replacement = document.createElement('div');
-                replacement.innerHTML = buildDashboardPopup(group, popupPage, options);
-                const nextPage = replacement.querySelector('[data-map-popup-page]');
-                if (nextPage) currentPage.replaceWith(nextPage);
-               bindPopupControls();
+               renderApPage();
              });
            });
           popupRoot?.querySelectorAll('[data-map-ap-sensors], [data-map-location-sensors]').forEach(button => {
@@ -2094,7 +2144,15 @@
           }
          };
          marker.on('popupopen', bindPopupControls);
-         marker.on('popupclose', () => queueMicrotask(showAddressPreviews));
+         marker.on('popupclose', () => {
+           clearTimeout(searchTimer);
+           sensorRequest?.abort();
+           sensorRequest = null;
+           search = {};
+           popupPage = 0;
+           marker.setPopupContent(buildDashboardPopup(group, options));
+           queueMicrotask(showAddressPreviews);
+         });
         markers.push(marker, countLabel);
       });
 
