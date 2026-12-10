@@ -1189,6 +1189,14 @@
     const maximum = Math.max(minimum, window.innerWidth - 24);
     drawer.style.width = `${Math.max(minimum, Math.min(maximum, width))}px`;
   }
+  let lastDrawerWidth = 0;
+  const drawerWidthObserver = new ResizeObserver(entries => {
+    const width = entries[0].contentRect.width;
+    if (width === lastDrawerWidth) return;
+    lastDrawerWidth = width;
+    requestAnimationFrame(sizeReadOnlyTextareas);
+  });
+  drawerWidthObserver.observe(drawer);
   drawerResize.addEventListener('pointerdown', event => {
     if (event.button !== 0) return;
     event.preventDefault();
