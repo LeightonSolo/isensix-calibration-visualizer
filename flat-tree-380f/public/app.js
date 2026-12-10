@@ -4686,7 +4686,14 @@ function buildCalibrationMapHTML() {
       </div>
       <div id="calibration-map" class="isensix-map" role="application" aria-label="Calibration map for selected servers"></div>
       <div id="calibration-map-footer">
-      <div class="map-legend" aria-label="Map legend"><span><i class="map-legend-marker"></i>Mapped location</span><span><i class="map-legend-marker map-legend-estimate"></i>Address estimate</span><span><i class="map-legend-size"></i>Marker size represents sensors</span><span>Green markers are complete for the current calibration window</span></div>
+      <div class="map-legend" aria-label="Map legend">
+        <span><i class="map-legend-marker map-status-complete"></i>Complete</span>
+        <span><i class="map-legend-marker map-status-complete-with-exceptions"></i>Complete with exceptions</span>
+        <span><i class="map-legend-marker map-status-in-progress"></i>In progress</span>
+        <span><i class="map-legend-marker map-status-pending"></i>Awaiting calibration</span>
+        <span><i class="map-legend-marker map-legend-estimate"></i>Address estimate</span>
+        <span>Marker size represents sensors</span>
+      </div>
         <div id="calibration-map-list" class="map-details"></div>
         <p class="map-attribution-note">Markers aggregate APs within roughly 75 meters. Address-based points are estimates; GPS coordinates are used when available.</p>
       </div>
@@ -4695,6 +4702,14 @@ function buildCalibrationMapHTML() {
 
 function resizeCalibrationMap() {
   requestAnimationFrame(() => calibrationMapController?.map.invalidateSize({ animate: false }));
+}
+
+function calibrationMapDataUrl(serverQuery) {
+  const cutoff = getCutoff();
+  // Stored calibration times are local wall-clock values, as are the dashboard's comparisons.
+  const localCutoff = new Date(cutoff.getTime() - cutoff.getTimezoneOffset() * 60_000)
+    .toISOString().slice(0, 23);
+  return `${CONFIG.WORKER_URL}/map/ap-locations${serverQuery}&calibrated_since=${encodeURIComponent(localCutoff)}`;
 }
 
 function bindCalibrationMapFullscreen(view, panel) {
@@ -4751,7 +4766,7 @@ function mountCalibrationMap() {
   const key = servers.join('\u0000');
   if (calibrationMapController && calibrationMapKey === key) {
     document.getElementById('calibration-map-main-site-action').innerHTML = assignMainSiteButtonHtml();
-    calibrationMapController.refresh();
+    calibrationMapController.refresh(true);
     return;
   }
   calibrationMapController?.map?.remove();
@@ -4769,7 +4784,8 @@ function mountCalibrationMap() {
     geocode: 'calibration-map-geocode',
     jobName: jobInfo.job_name || currentCustomer || '',
     mainSiteAddress: getMainSiteAddressForServer,
-    dataUrl: `${CONFIG.WORKER_URL}/map/ap-locations${serverQuery}`,
+    dataUrl: () => calibrationMapDataUrl(serverQuery),
+    rollingDays: () => CONFIG.ROLLING_DAYS,
     onApPinsSaved: rows => Promise.all([...new Set(rows.map(row => String(row.server)))].map(loadApLocations)),
     onViewSensors: historicalRunId ? null : openMapSensorDetails,
     onEditAp: async (row, destinations) => {

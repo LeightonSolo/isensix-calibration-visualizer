@@ -1138,11 +1138,18 @@ export default {
     // Coordinates are optional: the dashboard can temporarily geocode saved
     // addresses while GPS captures are being collected.
     if (request.method === 'GET' && pathname === '/map/ap-locations') {
+      const calibratedSince = url.searchParams.get('calibrated_since');
+      if (calibratedSince !== null && (
+        !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}$/.test(calibratedSince) ||
+        !Number.isFinite(Date.parse(`${calibratedSince}Z`))
+      )) {
+        return json({ error: 'Invalid calibration cutoff.' }, 400);
+      }
       const requestedServers = String(url.searchParams.get('servers') || '')
         .split(',')
         .map(value => value.trim())
         .filter(Boolean);
-      const bindings: any[] = [];
+      const bindings = [calibratedSince];
       const filters = [...MAP_AP_SENSOR_FILTERS];
       if (requestedServers.length) {
         filters.push(`c.server IN (${requestedServers.map(() => '?').join(',')})`);
@@ -1179,7 +1186,9 @@ export default {
           MAX(p.notes) AS location_notes,
           CASE WHEN MAX(l.server) IS NOT NULL THEN 1 ELSE 0 END AS location_saved,
           COUNT(*) AS sensor_count,
-          SUM(CASE WHEN c.calibrated_at >= datetime('now', '-7 days') THEN 1 ELSE 0 END) AS calibrated_count,
+          SUM(CASE WHEN e.sensor_id IS NULL AND
+            julianday(c.calibrated_at) >= julianday(COALESCE(?, datetime('now', '-7 days')))
+            THEN 1 ELSE 0 END) AS calibrated_count,
           SUM(CASE WHEN e.sensor_id IS NOT NULL THEN 1 ELSE 0 END) AS exception_count
         FROM calibrations c
         LEFT JOIN servers s ON s.server = c.server
@@ -1220,7 +1229,7 @@ export default {
             progress_percent: sensorCount ? Math.round(((sensorCount - remaining) / sensorCount) * 100) : 0,
           };
         }),
-        rolling_days: 7,
+        ...(calibratedSince === null ? { rolling_days: 7 } : { calibrated_since: calibratedSince }),
       });
     }
 

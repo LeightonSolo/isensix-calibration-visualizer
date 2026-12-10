@@ -40,11 +40,19 @@
       : null;
   }
 
-  function markerColor(row) {
-    if (Number(row.remaining) === 0 && Number(row.sensor_count) > 0) return '#2f9e44';
-    if (Number(row.calibrated_count) > 0 || Number(row.exception_count) > 0) return '#287fd1';
-    return '#7da7d9';
+  function calibrationMarkerStatus({ sensorCount, calibrated, exceptions, remaining }) {
+    if (sensorCount > 0 && calibrated === sensorCount) return 'complete';
+    if (exceptions > 0 && remaining === 0 && calibrated + exceptions === sensorCount) return 'complete-with-exceptions';
+    if (calibrated > 0 || exceptions > 0) return 'in-progress';
+    return 'pending';
   }
+
+  const CALIBRATION_MARKER_LABELS = {
+    complete: 'Complete',
+    'complete-with-exceptions': 'Complete with exceptions',
+    'in-progress': 'In progress',
+    pending: 'Awaiting calibration',
+  };
 
   function cacheKey(address) {
     return String(address || '').trim().toLowerCase()
@@ -484,7 +492,7 @@
       <div class="map-ap-detail-body">
         ${includeJobName && jobName ? `<div class="map-job-name">${escapeHtml(jobName)}</div>` : ''}
         ${serverLinkHtml(row.server, row.server_hostname)} · ${sensorControl}<br>
-        ${Number(row.calibrated_count) || 0} calibrated · ${Number(row.remaining) || 0} remaining<br>
+        ${calibrationCountsHtml(groupSummary([row]))}<br>
         ${sharedLocation ? `<span class="map-location-name">${escapeHtml(sharedLocation)}</span><br>` : ''}
         ${location ? `${escapeHtml(location)}<br>` : ''}
         <small>${escapeHtml(source)}${groupedCount > 1 ? ` · ${groupedCount} APs at this point` : ''}</small><br>
@@ -499,7 +507,11 @@
     const pageCount = Math.max(1, Math.ceil(group.rows.length / pageSize));
     const currentPage = Math.min(Math.max(0, Number(page) || 0), pageCount - 1);
     const pageRows = group.rows.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
-    const { sensorCount: totalSensors, remaining: totalRemaining, calibrated: totalCalibrated } = groupSummary(group.rows);
+    const summary = groupSummary(group.rows);
+    const totalSensors = summary.sensorCount;
+    const status = calibrationMarkerStatus(summary);
+    const completion = status === 'complete' || status === 'complete-with-exceptions'
+      ? `<strong>${CALIBRATION_MARKER_LABELS[status]}</strong>` : '';
     const canViewSensors = typeof options.onViewSensors === 'function';
     const sensorTotal = `${totalSensors.toLocaleString()} sensor${totalSensors === 1 ? '' : 's'} at this location`;
     const locationSensorLink = canViewSensors && totalSensors > 0
@@ -528,7 +540,11 @@
     const pagination = pageCount > 1
       ? `<div class="map-job-pagination"><button type="button" data-map-page="${currentPage - 1}" ${currentPage === 0 ? 'disabled' : ''}>Previous</button><span>APs ${currentPage * pageSize + 1}-${Math.min(group.rows.length, (currentPage + 1) * pageSize)} of ${group.rows.length}</span><button type="button" data-map-page="${currentPage + 1}" ${currentPage >= pageCount - 1 ? 'disabled' : ''}>Next</button></div>`
       : '';
-    return `<div class="map-location-summary">${groupJobName ? `<strong class="map-job-name">${escapeHtml(groupJobName)}</strong>` : jobNames.length > 1 ? `<strong class="map-job-name">${jobNames.length} jobs at this location</strong>` : ''}${sharedLocationId && group.rows[0].location_name ? `<strong class="map-location-name">${escapeHtml(group.rows[0].location_name)}</strong>` : ''}${sharedLocationDetails}${locationSensorLink}<span>${group.rows.length} AP${group.rows.length === 1 ? '' : 's'} &middot; ${totalCalibrated} calibrated &middot; ${totalRemaining} remaining</span><div class="map-location-actions">${groupLocationAction}${groupAdjust}</div></div><div data-map-popup-page>${jobSections}${pagination}</div>`;
+    return `<div class="map-location-summary">${groupJobName ? `<strong class="map-job-name">${escapeHtml(groupJobName)}</strong>` : jobNames.length > 1 ? `<strong class="map-job-name">${jobNames.length} jobs at this location</strong>` : ''}${sharedLocationId && group.rows[0].location_name ? `<strong class="map-location-name">${escapeHtml(group.rows[0].location_name)}</strong>` : ''}${sharedLocationDetails}${locationSensorLink}<span>${group.rows.length} AP${group.rows.length === 1 ? '' : 's'} &middot; ${calibrationCountsHtml(summary)}</span>${completion}<div class="map-location-actions">${groupLocationAction}${groupAdjust}</div></div><div data-map-popup-page>${jobSections}${pagination}</div>`;
+  }
+
+  function calibrationCountsHtml({ calibrated, exceptions, remaining }) {
+    return `${calibrated} calibrated${exceptions ? ` &middot; ${exceptions} exception${exceptions === 1 ? '' : 's'}` : ''} &middot; ${remaining} remaining`;
   }
 
 
@@ -536,7 +552,8 @@
     const sensorCount = rows.reduce((sum, row) => sum + (Number(row.sensor_count) || 0), 0);
     const remaining = rows.reduce((sum, row) => sum + (Number(row.remaining) || 0), 0);
     const calibrated = rows.reduce((sum, row) => sum + (Number(row.calibrated_count) || 0), 0);
-    return { sensorCount, remaining, calibrated };
+    const exceptions = rows.reduce((sum, row) => sum + (Number(row.exception_count) || 0), 0);
+    return { sensorCount, remaining, calibrated, exceptions };
   }
 
   function locationDetailsHtml(row) {
@@ -1575,6 +1592,7 @@
     let refreshPromise = null;
     let geocodePromise = null;
     let addressPreviewPending = false;
+    let loadedRollingDays = null;
     const selectedApKeys = new Set();
     const jobDestinations = new Map();
     const batchLimit = 250;
@@ -1586,14 +1604,22 @@
       editState.marker.remove();
       editState.editor.remove();
       editState = null;
-      queueMicrotask(showAddressPreviews);
+      queueMicrotask(afterEditorCloses);
     }
 
     function closeLocationEditor() {
       if (!locationEditState) return;
       locationEditState.editor.remove();
       locationEditState = null;
-      queueMicrotask(showAddressPreviews);
+      queueMicrotask(afterEditorCloses);
+    }
+
+    function afterEditorCloses() {
+      if (container.isConnected && !editState && !locationEditState && options.rollingDays() !== loadedRollingDays) {
+        refresh(true);
+        return;
+      }
+      showAddressPreviews();
     }
 
     function locationFormValue(editor, field) {
@@ -1959,8 +1985,9 @@
           points.reduce((sum, point) => sum + point[0], 0) / points.length,
           points.reduce((sum, point) => sum + point[1], 0) / points.length,
         ];
-        const { sensorCount: totalSensors, remaining: totalRemaining, calibrated: totalCalibrated } = groupSummary(group.rows);
-        const representative = { ...group.rows[0], sensor_count: totalSensors, remaining: totalRemaining, calibrated_count: totalCalibrated };
+        const summary = groupSummary(group.rows);
+        const { sensorCount: totalSensors, remaining: totalRemaining, calibrated: totalCalibrated } = summary;
+        const markerStatus = calibrationMarkerStatus(summary);
         const locationIds = [...new Set(group.rows.map(row => Number(row.location_id)).filter(id => Number.isInteger(id) && id > 0))];
         const sharedLocationId = locationIds.length === 1 && group.rows.every(row => Number(row.location_id) === locationIds[0])
           ? locationIds[0]
@@ -1985,9 +2012,10 @@
          let popupPage = 0;
          const marker = global.L.circleMarker(group.point, {
            radius: markerRadius(totalSensors, 26),
-          color: markerColor(representative), fillColor: markerColor(representative), fillOpacity: 0.82, weight: 2,
+          className: `map-calibration-marker map-status-${markerStatus}`,
+          fillOpacity: 0.82, weight: 2,
            dashArray: group.rows.some(row => row._mapFromAddress || row.ap_location_source === 'address_geocode') ? '4 3' : undefined,
-           }).addTo(map).bindPopup(buildDashboardPopup(group, popupPage, options)).bindTooltip(`${totalSensors.toLocaleString()} sensors`, {
+           }).addTo(map).bindPopup(buildDashboardPopup(group, popupPage, options)).bindTooltip(`${totalSensors.toLocaleString()} sensors &middot; ${CALIBRATION_MARKER_LABELS[markerStatus]}`, {
              direction: 'top', className: 'map-sensor-tooltip', offset: [0, -8],
            });
            const countLabel = addMarkerCountLabel(map, group.point, totalSensors);
@@ -2081,13 +2109,13 @@
       renderList();
     }
 
-    async function refreshData() {
+    async function refreshData(rollingDays, preserveView) {
       if (refreshButton) refreshButton.disabled = true;
       setStatus('Loading AP locations…');
       try {
         const headers = typeof global.siteApiHeaders === 'function' ? global.siteApiHeaders() : {};
         const [response, locationsResponse] = await Promise.all([
-          fetch(options.dataUrl, { headers }),
+          fetch(options.dataUrl(), { headers }),
           fetch(`${CONFIG.WORKER_URL}/physical-locations`, { headers }),
         ]);
         if (!response.ok) throw new Error(`${response.status} ${await response.text()}`);
@@ -2096,6 +2124,7 @@
           locationRecords = Array.isArray(locationPayload) ? locationPayload : [];
         }
         const payload = await response.json();
+        if (!container.isConnected || rollingDays !== options.rollingDays()) return;
         jobDestinations.clear();
         rows = Array.isArray(payload) ? payload : (payload.rows || []);
         rows.forEach(row => {
@@ -2107,7 +2136,8 @@
             row._mapFromAddress = true;
           }
         });
-        renderMarkers();
+        renderMarkers(preserveView && loadedRollingDays !== null);
+        loadedRollingDays = rollingDays;
         const mapped = rows.filter(row => coordinate(row)).length;
         const missing = rows.filter(row => !coordinate(row) && String(row.address || '').trim()).length;
         if (geocodeButton) geocodeButton.hidden = missing === 0;
@@ -2120,16 +2150,18 @@
       }
     }
 
-    async function refresh() {
+    async function refresh(preserveView = false) {
       if (refreshPromise) return refreshPromise;
       if (editState || locationEditState) return;
-      const operation = refreshData();
+      const rollingDays = options.rollingDays();
+      const operation = refreshData(rollingDays, preserveView);
       refreshPromise = operation;
       try {
-        return await operation;
+        await operation;
       } finally {
         if (refreshPromise === operation) refreshPromise = null;
       }
+      if (container.isConnected && rollingDays !== options.rollingDays()) await refresh(true);
     }
 
     async function showAssignedAddress(address, count) {
