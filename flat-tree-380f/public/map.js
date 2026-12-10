@@ -465,6 +465,15 @@
     });
   }
 
+  function apSensorLabel(row) {
+    const count = Number(row.sensor_count) || 0;
+    return `${count} sensor${count === 1 ? '' : 's'}`;
+  }
+
+  function apSensorButton(row, label) {
+    return `<button type="button" class="map-ap-sensor-toggle" data-map-ap-sensors="${escapeHtml(encodeURIComponent(rowKey(row)))}" aria-label="View ${apSensorLabel(row)} for ${escapeHtml(row.access_point)} on SID ${escapeHtml(row.server)}" aria-haspopup="dialog">${escapeHtml(label)}</button>`;
+  }
+
   function buildPopup(row, groupedCount = 1, fallbackJobName = '', includeJobName = true, showSensorList = false, match = null) {
     const location = [row.address, row.floor && `Floor ${row.floor}`, row.room && `Room ${row.room}`]
       .filter(Boolean).join(' · ');
@@ -481,11 +490,9 @@
             ? 'GPS coordinates captured'
             : 'Saved coordinates';
     const adjustKey = encodeURIComponent(rowKey(row));
-    const sensorCount = Number(row.sensor_count) || 0;
-    const sensorLabel = `${sensorCount} sensor${sensorCount === 1 ? '' : 's'}`;
-    const canShowSensors = showSensorList && sensorCount > 0;
-    const sensorControl = canShowSensors
-      ? `<button type="button" class="map-ap-sensor-toggle" data-map-ap-sensors="${escapeHtml(adjustKey)}" aria-haspopup="dialog">View ${sensorLabel}</button>`
+    const sensorLabel = apSensorLabel(row);
+    const sensorControl = showSensorList && Number(row.sensor_count) > 0
+      ? apSensorButton(row, `View ${sensorLabel}`)
       : sensorLabel;
     const matchHint = match ? `<span class="map-ap-search-match">${escapeHtml(apSensorMatchText(match))}</span>` : '';
     return `<details class="map-ap-details">
@@ -2036,12 +2043,15 @@
         const accessPoint = String(row.access_point || '').trim();
         const key = encodeURIComponent(rowKey(row));
         const editable = selectable.has(key);
+        const sensorLabel = apSensorLabel(row);
+        const sensorControl = editable && options.onViewSensors && Number(row.sensor_count) > 0
+          ? apSensorButton(row, sensorLabel) : sensorLabel;
         return `<div class="map-unmapped-row" data-map-unmapped-key="${escapeHtml(key)}">
           ${editable ? `<input type="checkbox" data-map-select-ap value="${escapeHtml(key)}" aria-label="Select ${escapeHtml(accessPoint)} on SID ${escapeHtml(row.server)}">` : ''}
           <div class="map-unmapped-main">
             <strong>${escapeHtml(row.server)} · ${escapeHtml(accessPoint || 'No access point')}</strong>
             <span>${escapeHtml(String(row.address || '').trim() || 'No address entered')}</span>
-            <span class="map-unmapped-meta">${Number(row.sensor_count) || 0} sensors · ${Number(row.remaining) || 0} remaining</span>
+            <span class="map-unmapped-meta">${sensorControl} · ${Number(row.remaining) || 0} remaining</span>
             <span class="map-ap-search-match" hidden></span>
           </div>
           ${editable
@@ -2071,6 +2081,12 @@
           if (input.checked) selectedApKeys.add(input.value);
           else selectedApKeys.delete(input.value);
           updateApSelection(selectable);
+        });
+      });
+      list.querySelectorAll('[data-map-ap-sensors]').forEach(button => {
+        button.addEventListener('click', () => {
+          const row = selectable.get(button.dataset.mapApSensors);
+          if (row) options.onViewSensors([row], button, false);
         });
       });
       list.querySelector('[data-map-place-selected]')?.addEventListener('click', async event => {
