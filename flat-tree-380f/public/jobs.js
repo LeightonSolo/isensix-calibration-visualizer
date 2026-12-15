@@ -732,6 +732,7 @@
       refresh: 'jobs-map-refresh',
       geocode: 'jobs-map-geocode',
       search: 'jobs-map-search',
+      grouping: 'jobs-map-grouping',
       dataUrl: `${CONFIG.WORKER_URL}/map/jobs`,
     });
   }

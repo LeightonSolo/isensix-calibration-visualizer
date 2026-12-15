@@ -5,6 +5,8 @@
   const DEFAULT_CENTER = [39.5, -98.35];
   const DEFAULT_ZOOM = 4;
   const LOCATION_GROUP_METERS = 75;
+  const MIN_GROUP_METERS = 10;
+  const MAX_GROUP_METERS = 250;
   const CACHE_KEY = 'isensix_map_geocode_cache_v1';
   const geocodeCache = (() => {
     try { return JSON.parse(localStorage.getItem(CACHE_KEY) || '{}') || {}; } catch (_) { return {}; }
@@ -671,6 +673,35 @@
     return Math.max(16, Math.min(72, 72 - Math.max(0, zoom - 4) * 7));
   }
 
+  function locationGroupingControl(container, storageSuffix, onChange) {
+    const slider = container?.querySelector('input');
+    if (!slider) return { meters: LOCATION_GROUP_METERS, setDisabled() {} };
+    const output = container.querySelector('output');
+    const key = `isensix_map_group_meters_${storageSuffix}`;
+    const normalize = value => Number.isFinite(value) && value >= MIN_GROUP_METERS && value <= MAX_GROUP_METERS
+      ? value : LOCATION_GROUP_METERS;
+    const control = { meters: LOCATION_GROUP_METERS, setDisabled(disabled) { slider.disabled = disabled; } };
+    slider.min = MIN_GROUP_METERS;
+    slider.max = MAX_GROUP_METERS;
+    slider.step = 5;
+    try { control.meters = normalize(Number(localStorage.getItem(key))); } catch (_) { /* storage is optional */ }
+    slider.value = control.meters;
+    function showDistance() {
+      output.value = `${control.meters} m`;
+      slider.setAttribute('aria-valuetext', `${control.meters} meters`);
+    }
+    showDistance();
+    slider.addEventListener('input', () => {
+      control.meters = normalize(Number(slider.value));
+      showDistance();
+    });
+    slider.addEventListener('change', () => {
+      try { localStorage.setItem(key, String(control.meters)); } catch (_) { /* storage is optional */ }
+      onChange();
+    });
+    return control;
+  }
+
   function markerRadius(sensorCount, maxRadius) {
     return Math.max(8, Math.min(maxRadius, 8 + Math.sqrt(Math.max(1, Number(sensorCount) || 0))));
   }
@@ -705,15 +736,38 @@
     return `${visible}${remaining > 0 ? `, ${remaining} more...` : ''}`;
   }
 
-  function mapLocationGroups(sourceRows, map, coordinateFn) {
-    const baseGroups = new Map();
-    sourceRows.forEach(row => {
+  function mapLocationGroups(sourceRows, map, coordinateFn, meters = LOCATION_GROUP_METERS) {
+    const points = new Map();
+    sourceRows.forEach((row, index) => {
       const point = coordinateFn(row);
       if (!point) return;
-      const key = locationGroupKey(point);
-      if (!baseGroups.has(key)) baseGroups.set(key, { point, rows: [] });
-      baseGroups.get(key).rows.push(row);
+      const key = point.join(',');
+      if (!points.has(key)) points.set(key, { point, indexes: [] });
+      points.get(key).indexes.push(index);
     });
+
+    const nearbyGroups = [];
+    const latitudeSpan = meters / 110000;
+    const sortedPoints = [...points.values()].sort((a, b) => a.point[0] - b.point[0]);
+    for (const { point, indexes } of sortedPoints) {
+      let nearest = null;
+      let nearestDistance = Infinity;
+      for (let i = nearbyGroups.length - 1; i >= 0; i--) {
+        const candidate = nearbyGroups[i];
+        if (point[0] - candidate.point[0] > latitudeSpan) break;
+        const distance = map.distance(candidate.point, point);
+        if (distance <= meters && distance < nearestDistance) {
+          nearest = candidate;
+          nearestDistance = distance;
+        }
+      }
+      if (nearest) nearest.indexes.push(...indexes);
+      else nearbyGroups.push({ point, indexes });
+    }
+    const baseGroups = nearbyGroups.map(({ point, indexes }) => ({
+      point, rows: indexes.sort((a, b) => a - b).map(index => sourceRows[index]),
+    }));
+    if (map.getZoom() >= 16) return baseGroups;
 
     const radius = mapClusterRadiusPixels(map.getZoom());
     const radiusSquared = radius * radius;
@@ -1030,6 +1084,8 @@
     let markers = [];
     let editState = null;
     let searchTerm = '';
+    const grouping = locationGroupingControl(options.grouping && document.getElementById(options.grouping),
+      'jobs', () => { if (!editState) renderMarkers(true); });
 
     function setStatus(message) { if (status) status.textContent = message; }
 
@@ -1044,6 +1100,7 @@
       editState.marker.remove();
       editState.editor.remove();
       editState = null;
+      grouping.setDisabled(false);
     }
 
     async function saveApPin() {
@@ -1084,6 +1141,7 @@
       editor.innerHTML = `<strong>Move ${escapeHtml(label)} · ${groupSummary(editRows).sensorCount} sensors</strong><span data-map-pin-coordinates>Drag the pin to the actual location.</span><div><button type="button" data-map-pin-cancel>Cancel</button><button type="button" class="primary" data-map-pin-save>Save pin</button></div>`;
       container.appendChild(editor);
       editState = { rows: editRows, marker, editor };
+      grouping.setDisabled(true);
       editState.setSaving = bindApPinPlacement(editState, map, apPinDestinations(rows, editRows, jobCoordinate), jobCoordinate);
       const coordinates = editor.querySelector('[data-map-pin-coordinates]');
       marker.on('drag', event => {
@@ -1156,6 +1214,7 @@
       editor.innerHTML = `<strong>Move ${escapeHtml(row.job_name || row.customer || 'job')} main-site pin</strong><span data-map-pin-coordinates>Drag the pin to the actual location. Future unmapped APs for this job will use it.</span><div><button type="button" data-map-pin-cancel>Cancel</button><button type="button" class="primary" data-map-pin-save>Save pin</button></div>`;
       container.appendChild(editor);
       editState = { rows: [row], marker, editor };
+      grouping.setDisabled(true);
       const coordinates = editor.querySelector('[data-map-pin-coordinates]');
       marker.on('drag', event => {
         const current = event.target.getLatLng();
@@ -1318,6 +1377,7 @@
       editor.innerHTML = `<strong>Place ${escapeHtml(row.job_name || row.customer || 'offsite')}</strong><span data-map-pin-coordinates>Drag this pin to the address or offsite location.</span><div><button type="button" data-map-pin-cancel>Cancel</button><button type="button" class="primary" data-map-pin-save>Save pin</button></div>`;
       container.appendChild(editor);
       editState = { rows: [row], marker, editor };
+      grouping.setDisabled(true);
       map.setView(point, Math.max(map.getZoom(), mainRow ? 14 : 4));
       const coordinates = editor.querySelector('[data-map-pin-coordinates]');
       marker.on('drag', event => {
@@ -1343,6 +1403,7 @@
       editor.innerHTML = `<strong>Move ${escapeHtml(row.name || 'offsite location')}</strong><span data-map-pin-coordinates>Drag this pin to the correct location.</span><div><button type="button" data-map-pin-cancel>Cancel</button><button type="button" class="primary" data-map-pin-save>Save pin</button></div>`;
       container.appendChild(editor);
       editState = { rows: [row], marker, editor };
+      grouping.setDisabled(true);
       const coordinates = editor.querySelector('[data-map-pin-coordinates]');
       marker.on('drag', event => {
         const current = event.target.getLatLng();
@@ -1415,7 +1476,7 @@
       closePinEditor();
       markers.forEach(marker => marker.remove());
       markers = [];
-      const grouped = mapLocationGroups(visibleRows(), map, jobCoordinate);
+      const grouped = mapLocationGroups(visibleRows(), map, jobCoordinate, grouping.meters);
       grouped.forEach(group => {
         const points = group.rows.map(row => jobCoordinate(row));
         group.point = [
@@ -1690,6 +1751,8 @@
     let unmappedSearchInput = '';
     const unmappedSearch = createApSearch(options.fetchApSensors,
       () => unmappedRows.filter(row => String(row.access_point || '').trim()), applyUnmappedSearch);
+    const grouping = locationGroupingControl(options.grouping && document.getElementById(options.grouping),
+      'calibration', () => { if (!editState && !locationEditState) renderMarkers(true); });
 
     function setStatus(message) { if (status) status.textContent = message; }
 
@@ -1698,6 +1761,7 @@
       editState.marker.remove();
       editState.editor.remove();
       editState = null;
+      grouping.setDisabled(Boolean(locationEditState));
       queueMicrotask(afterEditorCloses);
     }
 
@@ -1705,6 +1769,7 @@
       if (!locationEditState) return;
       locationEditState.editor.remove();
       locationEditState = null;
+      grouping.setDisabled(Boolean(editState));
       queueMicrotask(afterEditorCloses);
     }
 
@@ -1824,6 +1889,7 @@
         <div><button type="button" data-location-cancel>Cancel</button><button type="button" class="primary" data-location-save>Save location</button></div>`;
       container.appendChild(editor);
       locationEditState = { rows: linkedRows, editor };
+      grouping.setDisabled(true);
       fillLocationForm(editor, existing);
       editor.querySelector('[data-location-select]')?.addEventListener('change', event => {
         const selected = locationRecords.find(location => Number(location.id) === Number(event.target.value));
@@ -1909,6 +1975,7 @@
         <div><button type="button" data-map-pin-cancel>Cancel</button><button type="button" class="primary" data-map-pin-save>Save pin</button></div>`;
       container.appendChild(editor);
       editState = { rows: editRows, marker, editor, onSaved, draft, needsPlacement };
+      grouping.setDisabled(true);
       const coordinates = editor.querySelector('[data-map-pin-coordinates]');
       if (mode === 'pick') {
         coordinates.textContent = needsPlacement ? 'Choose a location, find an address, or drag the pin.'
@@ -2133,7 +2200,7 @@
       closeLocationEditor();
       markers.forEach(marker => marker.remove());
       markers = [];
-      const grouped = mapLocationGroups(rows, map, coordinate);
+      const grouped = mapLocationGroups(rows, map, coordinate, grouping.meters);
 
       grouped.forEach(group => {
         const points = group.rows.map(row => coordinate(row));

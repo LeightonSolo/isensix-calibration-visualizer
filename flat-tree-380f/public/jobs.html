@@ -95,7 +95,17 @@
           <div class="map-actions"><label class="map-search"><span class="sr-only">Search job locations</span><input id="jobs-map-search" type="search" placeholder="Search jobs or addresses…"></label><span id="jobs-map-status" role="status">Loading job locations…</span><button id="jobs-map-geocode" type="button" hidden>Map job addresses</button><button id="jobs-map-refresh" type="button">Refresh</button></div>
         </div>
         <div id="jobs-map" class="isensix-map" role="application" aria-label="Map of job locations"></div>
-        <div class="map-legend" aria-label="Map legend"><span><i class="map-legend-swatch map-legend-verified"></i>Verified coordinates</span><span><i class="map-legend-swatch map-legend-estimate"></i>Address estimate</span><span><i class="map-legend-swatch map-legend-attention"></i>AP mapping needs attention</span><span><i class="map-legend-size"></i>Marker size represents sensors</span></div>
+        <div class="map-legend" role="group" aria-label="Map legend">
+          <span><i class="map-legend-swatch map-legend-verified"></i>Verified coordinates</span>
+          <span><i class="map-legend-swatch map-legend-estimate"></i>Address estimate</span>
+          <span><i class="map-legend-swatch map-legend-attention"></i>AP mapping needs attention</span>
+          <span><i class="map-legend-size"></i>Marker size represents sensors</span>
+          <div class="map-grouping" id="jobs-map-grouping" title="Zoom in to see nearby pins separately.">
+            <label for="jobs-map-group-meters">Grouping distance</label>
+            <input id="jobs-map-group-meters" type="range" min="10" max="250" step="5" value="75">
+            <output for="jobs-map-group-meters">75 m</output>
+          </div>
+        </div>
         <div id="jobs-map-list" class="map-details"></div>
         <p class="map-attribution-note">Main sites come from Job Info. Structured offsites and mapped AP locations are added separately, so a multi-state job can appear at every known location. Address-based points are estimates; GPS coordinates are used when available.</p>
       </section>

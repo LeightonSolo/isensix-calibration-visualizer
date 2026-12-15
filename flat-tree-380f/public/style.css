@@ -2309,6 +2309,10 @@ table.summary tr:hover td { background: var(--bg-row-hover); }
 .job-info-map-panel .map-actions button { white-space:nowrap; }
 .job-info-map-panel .isensix-map { height:min(55vh, 520px); min-height:320px; background:#dbe6ef; }
 .isensix-map { position:relative; }
+.map-grouping { display:flex; align-items:center; gap:8px; margin-inline-start:auto; white-space:nowrap; }
+.map-grouping label { color:var(--text-primary); font-weight:600; }
+.map-grouping input[type="range"] { width:clamp(80px, 12vw, 150px); margin:0; padding:0; accent-color:var(--accent-blue); }
+.map-grouping output { min-width:6ch; font-variant-numeric:tabular-nums; }
 .map-pin-adjust { margin-top:5px; padding:3px 7px; border:1px solid var(--border); border-radius:4px; background:var(--bg-input); color:var(--text-primary); cursor:pointer; font-size:11px; }
 .map-pin-adjust:hover { border-color:var(--accent-blue); }
 .map-location-summary { display:flex; flex-direction:column; gap:3px; margin-bottom:8px; }
@@ -2416,7 +2420,7 @@ table.summary tr:hover td { background: var(--bg-row-hover); }
 .calibration-map-panel .map-unmapped-meta { color:var(--text-muted); }
 .calibration-map-panel .map-unmapped-row button { flex:0 0 auto; white-space:nowrap; }
 .calibration-map-panel .map-attribution-note { margin:10px 18px 14px; color:var(--text-muted); font-size:10px; }
-.calibration-map-panel .map-legend { display:flex; flex-wrap:wrap; gap:8px 18px; padding:8px 18px 2px; color:var(--text-muted); font-size:10px; }
+.calibration-map-panel .map-legend { display:flex; flex-wrap:wrap; align-items:center; gap:6px 18px; padding:8px 18px 2px; color:var(--text-muted); font-size:10px; }
 .calibration-map-panel .map-legend span { display:inline-flex; align-items:center; gap:5px; }
 .calibration-map-panel .map-status-complete { --map-marker-fill:#2f9e44; }
 .calibration-map-panel .map-status-complete-with-exceptions { --map-marker-fill:#c4bf47; --map-marker-outline:#635c14; }

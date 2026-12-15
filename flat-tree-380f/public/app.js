@@ -4692,17 +4692,22 @@ function buildCalibrationMapHTML() {
         <div class="map-actions"><span id="calibration-map-status" role="status">Loading AP locations…</span><span id="calibration-map-main-site-action">${assignMainSiteButtonHtml()}</span><button id="calibration-map-geocode" type="button" hidden>Map saved addresses</button><button id="calibration-map-refresh" type="button">Refresh</button><button id="calibration-map-worklist-toggle" type="button" aria-controls="calibration-map-footer" aria-expanded="false" hidden>Show AP list</button><button id="calibration-map-fullscreen" type="button" aria-controls="calibration-map-view" title="Press Esc to exit fullscreen">Fullscreen</button></div>
       </div>
       <div id="calibration-map" class="isensix-map" role="application" aria-label="Calibration map for selected servers"></div>
-      <div id="calibration-map-footer">
-      <div class="map-legend" aria-label="Map legend">
+      <div class="map-legend" role="group" aria-label="Map legend">
         <span><i class="map-legend-marker map-status-complete"></i>Complete</span>
         <span><i class="map-legend-marker map-status-complete-with-exceptions"></i>Complete with exceptions</span>
         <span><i class="map-legend-marker map-status-in-progress"></i>In progress</span>
         <span><i class="map-legend-marker map-status-pending"></i>Awaiting calibration</span>
         <span><i class="map-legend-marker map-legend-estimate"></i>Address estimate</span>
         <span>Marker size represents sensors</span>
+        <div class="map-grouping" id="calibration-map-grouping" title="Zoom in to see nearby pins separately.">
+          <label for="calibration-map-group-meters">Grouping distance</label>
+          <input id="calibration-map-group-meters" type="range" min="10" max="250" step="5" value="75">
+          <output for="calibration-map-group-meters">75 m</output>
+        </div>
       </div>
+      <div id="calibration-map-footer">
         <div id="calibration-map-list" class="map-details"></div>
-        <p class="map-attribution-note">Markers aggregate APs within roughly 75 meters. Address-based points are estimates; GPS coordinates are used when available.</p>
+        <p class="map-attribution-note">Address-based points are estimates. GPS coordinates are used when available.</p>
       </div>
     </section>`;
 }
@@ -4789,6 +4794,7 @@ function mountCalibrationMap() {
     list: 'calibration-map-list',
     refresh: 'calibration-map-refresh',
     geocode: 'calibration-map-geocode',
+    grouping: 'calibration-map-grouping',
     jobName: jobInfo.job_name || currentCustomer || '',
     mainSiteAddress: getMainSiteAddressForServer,
     dataUrl: () => calibrationMapDataUrl(serverQuery),

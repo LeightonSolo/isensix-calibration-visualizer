@@ -279,7 +279,7 @@ html[data-theme="light"] #jobs-table tbody tr.inactive-job:hover td:first-child 
 .map-panel-heading h2 { margin:0; font-size:16px; }
 .map-panel-heading p { margin:5px 0 0; color:var(--text-muted); font-size:12px; }
 .map-search input { width:min(220px,22vw); min-width:150px; padding:5px 8px; border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--bg-input); color:var(--text-primary); font:11px var(--font-sans); }
-.map-legend { display:flex; flex-wrap:wrap; gap:8px 18px; padding:8px 18px 2px; color:var(--text-muted); font-size:10px; }
+.map-legend { display:flex; flex-wrap:wrap; align-items:center; gap:6px 18px; padding:8px 18px 2px; color:var(--text-muted); font-size:10px; }
 .map-legend span { display:inline-flex; align-items:center; gap:5px; }
 .map-legend-swatch { display:inline-block; width:10px; height:10px; border:2px solid; border-radius:50%; }
 .map-legend-verified { border-color:#2f9e44; background:#69db7c; }
