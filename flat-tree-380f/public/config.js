@@ -5,7 +5,7 @@ const CONFIG = {
   ROLLING_DAYS: 7,
   DASHBOARD_MESSAGE_INTERVAL_MS: 1 * 60 * 1000, //1 minutes
   DASHBOARD_PRIORITY_MESSAGE_INTERVAL_MS: 5 * 60 * 1000, //5 minutes
-  DASHBOARD_EASTER_EGG_DAILY_CHANCE: 0.5, //At most one easter egg shown per local day; 0.5 averages one every two days
+  DASHBOARD_EASTER_EGG_DAILY_CHANCE: 0.75, //At most one easter egg shown per local day; 0.5 averages one every two days
   DASHBOARD_EASTER_EGGS: [
     { id: '1', text: '"I don\'t care" - Matt' },
     { id: '2', text: '"OPA!" - Dejan' },
