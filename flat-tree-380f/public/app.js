@@ -91,6 +91,14 @@ function updateStatusColor() {
   // Target our new nested span instead of the main status-msg
   const timeEl = document.getElementById('time-display');
   
+  const refreshButton = document.getElementById('refresh-btn');
+  const needsRefresh = Boolean(lastUpdated && !historicalRunId && Date.now() - lastUpdated > 15 * 60 * 1000);
+  if (refreshButton) {
+    refreshButton.classList.toggle('refresh-reminder', needsRefresh);
+    refreshButton.title = needsRefresh
+      ? 'Data is over 15 minutes old. Refresh now or turn on auto-refresh.'
+      : '';
+  }
   if (!timeEl || !lastUpdated) return;
   
   const stale = Date.now() - lastUpdated > 20 * 60 * 1000;
@@ -500,6 +508,15 @@ function filterDashboardExceptions(exceptions, sensors) {
 }
 
 /* ─── Status bar ────────────────────────────────────────── */
+let previousStatusTime = null;
+let previousLatestCalibration = null;
+
+function animateDashboardUpdate(element) {
+  element.classList.remove('dashboard-value-updated');
+  void element.offsetWidth;
+  element.classList.add('dashboard-value-updated');
+}
+
 function setStatus(primaryText, timeString) {
   const container = document.getElementById('status-msg');
   
@@ -511,6 +528,10 @@ function setStatus(primaryText, timeString) {
   }
   //if we have both, build formatted string
   container.innerHTML = `${primaryText} total sensors, <span id="time-display">updated ${timeString}</span>`;
+  if (previousStatusTime !== null && previousStatusTime !== timeString && !historicalRunId) {
+    animateDashboardUpdate(document.getElementById('time-display'));
+  }
+  previousStatusTime = timeString;
 }
 
 /* ─── Server tags ───────────────────────────────────────── */
@@ -1835,6 +1856,9 @@ function clearDashboardHeader() {
   jobInfo = {};
   jobInfoLoaded = false;
   lastUpdated = null;
+  updateStatusColor();
+  previousStatusTime = null;
+  previousLatestCalibration = null;
   document.getElementById('customer-display').textContent = '';
   document.getElementById('status-msg').textContent = '';
   document.getElementById('latest-cal-msg').textContent = '';
@@ -1866,12 +1890,18 @@ function updateLatestCalibration() {
   const el = document.getElementById('latest-cal-msg');
   if (!el) return;
   const calibrated = getCalibrationSensors().filter(s => s.calibrated_at);
-  if (!calibrated.length) { el.textContent = ''; el.removeAttribute('title'); return; }
+  if (!calibrated.length) { el.textContent = ''; el.removeAttribute('title'); previousLatestCalibration = null; return; }
   const latest = calibrated.reduce((a, b) =>
     a.calibrated_at > b.calibrated_at ? a : b
   );
   el.textContent = ` Last Calibration: ${latest.sensor_name || '#' + latest.sensor_id} (${fmtDate(latest.calibrated_at)})`;
   el.title = el.textContent.trim();
+  const selection = JSON.stringify([...servers].map(String).sort());
+  const value = JSON.stringify([latest.server, latest.sensor_id, latest.calibrated_at]);
+  if (!historicalRunId && previousLatestCalibration?.selection === selection && previousLatestCalibration.value !== value) {
+    animateDashboardUpdate(el);
+  }
+  previousLatestCalibration = { selection, value };
 }
 
 let hasCelebratedCompletion = false;

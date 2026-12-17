@@ -304,6 +304,20 @@ button.active:hover {
   font-size: 12px;
 }
 
+#time-display { display: inline-block; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .dashboard-value-updated { animation: dashboard-value-pop 700ms ease-out; }
+  @keyframes dashboard-value-pop {
+    35% { transform: scale(1.06); color: var(--accent-green, #5a9e2f); }
+  }
+  .refresh-reminder { animation: refresh-reminder-pulse 12s ease-in-out infinite; }
+  @keyframes refresh-reminder-pulse {
+    0%, 8%, 100% { transform: scale(1); }
+    4% { transform: scale(1.06); }
+  }
+}
+
 .calibration-actions {
   display: flex;
   align-items: center;
