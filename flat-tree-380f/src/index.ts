@@ -37,6 +37,10 @@ function normalizeMinute(dt: string | null | undefined) {
     .slice(0, 16);
 }
 
+function normalizeAccessPoint(value: unknown): string | null {
+  return String(value ?? '').trim().replaceAll('&amp;', '&') || null;
+}
+
 function json(data: unknown, status = 200) {
   return Response.json(data, { status, headers: corsHeaders() });
 }
@@ -694,7 +698,7 @@ export default {
           updated_at = datetime('now')
       `).bind(
         String(row.server).trim(),
-        String(row.access_point).trim(),
+        normalizeAccessPoint(row.access_point),
         String(row.address || '').trim() || null,
         String(row.floor || '').trim() || null,
         String(row.room || '').trim() || null,
@@ -729,7 +733,7 @@ export default {
     if (request.method === 'POST' && pathname === '/ap-locations') {
       const body = await request.json() as Record<string, any>;
       const server = String(body.server || '').trim();
-      const accessPoint = String(body.access_point || '').trim();
+      const accessPoint = normalizeAccessPoint(body.access_point);
       const address = String(body.address || '').trim();
       const numericOrNull = (value: unknown) => {
         if (value === null || value === undefined || value === '') return null;
@@ -883,7 +887,7 @@ export default {
       };
       const statements = locations.map((location: Record<string, any>) => {
         const server = String(location.server || '').trim();
-        const accessPoint = String(location.access_point || '').trim();
+        const accessPoint = normalizeAccessPoint(location.access_point);
         return env.DB.prepare(`
           INSERT INTO ap_locations (
             server, access_point, address, floor, room, notes, updated_by, updated_at,
@@ -1451,7 +1455,7 @@ export default {
 `).bind(
         sensor_id,
         cp_address    ?? null, sensor_name  ?? null, serial_number ?? null,
-        old_offset    ?? null, new_offset   ?? null, access_point  ?? null,
+        old_offset    ?? null, new_offset   ?? null, normalizeAccessPoint(access_point),
         quality       ?? null, status       ?? null, sensor_type   ?? null,
         zone          ?? null, normalizedCalibratedAt,
         calibrated_by ?? null, server       ?? null, cal_cert      ?? null,
@@ -1524,7 +1528,7 @@ export default {
       sensors.map(s => stmt.bind(
         s.sensor_id,
         s.cp_address    ?? null, s.sensor_name   ?? null, s.serial_number ?? null,
-        s.old_offset    ?? null, s.new_offset    ?? null, s.access_point  ?? null,
+        s.old_offset    ?? null, s.new_offset    ?? null, normalizeAccessPoint(s.access_point),
         s.quality       ?? null, s.status        ?? null, s.sensor_type   ?? null,
         s.zone          ?? null, normalizeMinute(s.calibrated_at), s.calibrated_by ?? null,
         s.cal_cert      ?? null, s.server        ?? null,

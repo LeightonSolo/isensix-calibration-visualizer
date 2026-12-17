@@ -3381,7 +3381,9 @@ function buildApsTable() {
     </tr></thead>
     <tbody>${rows.length ? rows.map(row => `<tr class="${row.done ? 'done-row' : ''}">
       <td><button type="button" class="zone-detail-trigger zone-row-trigger" data-ap-detail="${escapeHtml(row.accessPoint)}" data-ap-server="${escapeHtml(row.server)}" title="Show sensors on ${escapeHtml(row.accessPoint)}"><span class="mono">${renderApLabel(row.accessPoint, row.server, sensors)}</span>${buildProgressBar(row)}</button></td>
-      <td>${row.accessPoint === 'No access point' ? '<span class="muted">—</span>' : `<span class="ap-address-cell">${escapeHtml(row.address || 'Address not entered')}</span><button type="button" class="small-btn ap-edit-button" data-ap-edit="${escapeHtml(row.accessPoint)}" data-ap-server="${escapeHtml(row.server)}">Edit</button>`}</td>
+      <td>${row.accessPoint === 'No access point' ? '<span class="muted">—</span>' : `<span class="ap-address-cell">${escapeHtml(row.address || 'Address not entered')}</span><button type="button" class="small-btn ap-edit-button" data-ap-edit="${escapeHtml(row.accessPoint)}" data-ap-server="${escapeHtml(row.server)}">Edit</button>${
+        apLocationHasCoordinates(row.location) || String(row.location.address || '').trim() || row.location.location_id
+          ? `<button type="button" class="small-btn ap-edit-button" data-ap-view-map="${escapeHtml(row.accessPoint)}" data-ap-server="${escapeHtml(row.server)}">View on Map</button>` : ''}`}</td>
       <td>${escapeHtml([row.floor, row.room].filter(Boolean).join(' / ') || '—')}</td>
       <td class="muted">${escapeHtml(row.server || '—')}</td>
       <td>${row.total}</td>
@@ -4721,6 +4723,11 @@ function buildCalibrationMapHTML() {
         <div><h2 id="calibration-map-title">Calibration map</h2><p>Mapped sensor locations for the currently selected servers. Use the popup pages to review every AP at a location.</p></div>
         <div class="map-actions"><span id="calibration-map-status" role="status">Loading AP locations…</span><span id="calibration-map-main-site-action">${assignMainSiteButtonHtml()}</span><button id="calibration-map-geocode" type="button" hidden>Map saved addresses</button><button id="calibration-map-refresh" type="button">Refresh</button><button id="calibration-map-worklist-toggle" type="button" aria-controls="calibration-map-footer" aria-expanded="false" hidden>Show AP list</button><button id="calibration-map-fullscreen" type="button" aria-controls="calibration-map-view" title="Press Esc to exit fullscreen">Fullscreen</button></div>
       </div>
+      <div class="calibration-map-search" id="calibration-map-search">
+        <input class="map-ap-search" type="search" placeholder="${historicalRunId ? 'Search mapped APs' : 'Search mapped APs, sensors, or zones'}" aria-label="${historicalRunId ? 'Search mapped APs' : 'Search mapped APs, sensors, or zones'}" autocomplete="off">
+        <button type="button" disabled>Zoom to matches</button>
+        <span role="status"></span>
+      </div>
       <div id="calibration-map" class="isensix-map" role="application" aria-label="Calibration map for selected servers"></div>
       <div class="map-legend" role="group" aria-label="Map legend">
         <span><i class="map-legend-marker map-status-complete"></i>Complete</span>
@@ -4825,6 +4832,7 @@ function mountCalibrationMap() {
     refresh: 'calibration-map-refresh',
     geocode: 'calibration-map-geocode',
     grouping: 'calibration-map-grouping',
+    mappedSearch: 'calibration-map-search',
     jobName: jobInfo.job_name || currentCustomer || '',
     mainSiteAddress: getMainSiteAddressForServer,
     dataUrl: () => calibrationMapDataUrl(serverQuery),
@@ -5188,6 +5196,12 @@ serverOverviewModal?.addEventListener('click', event => {
   if (event.target === serverOverviewModal) closeServerOverview();
 });
 document.getElementById('table-area')?.addEventListener('click', event => {
+  const apMap = event.target.closest('[data-ap-view-map]');
+  if (apMap) {
+    switchTab('map');
+    calibrationMapController?.showApOnMap(apMap.dataset.apServer, apMap.dataset.apViewMap);
+    return;
+  }
   const apTrigger = event.target.closest('[data-ap-detail]');
   if (apTrigger) {
     openApDetails(apTrigger.dataset.apDetail, apTrigger.dataset.apServer ?? null);
